@@ -50,7 +50,7 @@ function largestWasteUm2(node: CuttingTreeNode): number {
     case 'part':
       return 0
     case 'cut':
-      return Math.max(largestWasteUm2(node.first), largestWasteUm2(node.second))
+      return Math.max(largestWasteUm2(node.first), node.second === undefined ? 0 : largestWasteUm2(node.second))
   }
 }
 

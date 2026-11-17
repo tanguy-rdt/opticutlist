@@ -43,13 +43,16 @@ describe('Constrained immutable tree edits', () => {
     expect(result.error.message).toContain('reserved region')
     expect(swapTree).toEqual(before)
   })
-  it('rejects a geometrically fitting rotation with an uncuttable kerf remainder', () => {
+  it('allows rotation when the terminal kerf consumes the remaining strip', () => {
     const root = { kind: 'cut' as const, region: { xMm: 0, yMm: 0, lengthMm: 30, widthMm: 32 }, cut: { axis: 'width' as const, offsetMm: 28 },
       first: { kind: 'part' as const, region: { xMm: 0, yMm: 0, lengthMm: 30, widthMm: 28 }, partId: viewerPart.id, copyIndex: 0, orientation: 'normal' as const },
       second: { kind: 'waste' as const, region: { xMm: 0, yMm: 30, lengthMm: 30, widthMm: 2 } } }
     const input = { ...rotationInput, panel: { ...rotationInput.panel, lengthMm: 30, widthMm: 32 }, parts: [{ ...viewerPart, lengthMm: 30, widthMm: 28 }], settings: { edgeMarginMm: 0, kerfMm: 2 } }
     expect(validateCuttingTree(root, input)).toEqual({ valid: true })
-    expect(editCuttingTree(root, input, rotate)).toMatchObject({ ok: false })
+    const result = editCuttingTree(root, input, rotate)
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(result.error.message)
+    expect(validateCuttingTree(result.tree, input)).toEqual({ valid: true })
   })
   it('swaps compatible rectangles with allowed destination orientations and unchanged cuts', () => {
     const result = editCuttingTree(swapTree, swapInput, swap)
@@ -68,8 +71,10 @@ describe('Constrained immutable tree edits', () => {
     expect(result.tree.second).toMatchObject({ kind: 'cut', region: { xMm: 35, yMm: 5, lengthMm: 50, widthMm: 50 }, cut: { axis: 'length', offsetMm: 30 }, first: { kind: 'part', region: { xMm: 35, yMm: 5, lengthMm: 30, widthMm: 50 }, partId: swapSecond.id, copyIndex: 0, orientation: 'rotated' } })
   })
   it('swaps copies of the same part without duplicating or losing quantity identities', () => {
-    if (swapTree.kind !== 'cut' || swapTree.second.kind !== 'cut') throw new Error('Unexpected fixture')
-    const root = { ...swapTree, second: { ...swapTree.second, first: { ...swapTree.second.first, partId: swapFirst.id, copyIndex: 1, orientation: 'rotated' as const } } }
+    if (swapTree.kind !== 'cut') throw new Error('Unexpected fixture')
+    const nested = swapTree.second
+    if (nested?.kind !== 'cut') throw new Error('Unexpected fixture')
+    const root = { ...swapTree, second: { ...nested, first: { ...nested.first, partId: swapFirst.id, copyIndex: 1, orientation: 'rotated' as const } } }
     const input = { ...swapInput, parts: [{ ...swapFirst, quantity: 2 }] }
     const result = editCuttingTree(root, input, { ...swap, second: { partId: swapFirst.id, copyIndex: 1 } })
     if (!result.ok) throw new Error(result.error.message)
@@ -85,8 +90,10 @@ describe('Constrained immutable tree edits', () => {
     expect(editCuttingTree(swapTree, grain, swap)).toMatchObject({ ok: false })
   })
   it('rejects incompatible sizes even when the second copy fits its own reserved region', () => {
-    if (swapTree.kind !== 'cut' || swapTree.second.kind !== 'cut') throw new Error('Unexpected fixture')
-    const root = { ...swapTree, second: { ...swapTree.second, cut: { axis: 'width' as const, offsetMm: 20 }, first: { ...swapTree.second.first, region: { xMm: 35, yMm: 5, lengthMm: 50, widthMm: 20 } }, second: { kind: 'waste' as const, region: { xMm: 35, yMm: 25, lengthMm: 50, widthMm: 30 } } } }
+    if (swapTree.kind !== 'cut') throw new Error('Unexpected fixture')
+    const nested = swapTree.second
+    if (nested?.kind !== 'cut') throw new Error('Unexpected fixture')
+    const root = { ...swapTree, second: { ...nested, cut: { axis: 'width' as const, offsetMm: 20 }, first: { ...nested.first, region: { xMm: 35, yMm: 5, lengthMm: 50, widthMm: 20 } }, second: { kind: 'waste' as const, region: { xMm: 35, yMm: 25, lengthMm: 50, widthMm: 30 } } } }
     const input = { ...swapInput, parts: [swapFirst, { ...swapSecond, widthMm: 20 }] }
     expect(validateCuttingTree(root, input)).toEqual({ valid: true })
     expect(editCuttingTree(root, input, swap)).toMatchObject({ ok: false })

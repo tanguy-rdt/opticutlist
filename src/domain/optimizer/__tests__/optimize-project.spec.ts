@@ -105,7 +105,11 @@ describe('automatic panel allocation', () => {
     const plan = run({ ...input, panels: [{ product: { ...product, lengthMm: 130, widthMm: 130 }, quantity: 2 }], settings: { kerfMm: 3, edgeMarginMm: 10 } })
     expect(plan.panels[0]?.plan.tree.region).toEqual({ xMm: 10, yMm: 10, lengthMm: 110, widthMm: 110 })
     expect(plan.panels[0]?.plan.placements[0]?.region).toEqual({ xMm: 10, yMm: 10, lengthMm: 100, widthMm: 100 })
-    const impossible = run({ ...input, panels: [{ product: { ...product, lengthMm: 102 }, quantity: 2 }], settings: { kerfMm: 3, edgeMarginMm: 0 } })
+    const trimmed = run({ ...input, panels: [{ product: { ...product, lengthMm: 102 }, quantity: 2 }], settings: { kerfMm: 3, edgeMarginMm: 0 } })
+    expect(trimmed.metrics.unplacedCount).toBe(0)
+    expect(trimmed.panels[0]?.plan.tree).toMatchObject({ kind: 'cut', cut: { axis: 'length', offsetMm: 100 } })
+    expect(trimmed.panels[0]?.plan.tree).not.toHaveProperty('second')
+    const impossible = run({ ...input, panels: [{ product: { ...product, lengthMm: 99.999 }, quantity: 2 }], settings: { kerfMm: 3, edgeMarginMm: 0 } })
     expect(impossible.panels).toEqual([])
   })
   it('returns deterministic output and explicitly breaks ties by input order', () => {

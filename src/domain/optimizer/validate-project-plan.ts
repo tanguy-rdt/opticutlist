@@ -87,7 +87,9 @@ export function validateProjectPlan(plan: ProjectCuttingPlan, input: ProjectPlan
       function visit(node: CuttingTreeNode): void {
         if (node.kind === 'cut') {
           visit(node.first);
-          visit(node.second)
+          if (node.second !== undefined) {
+            visit(node.second)
+          }
         } else if (node.kind === 'part') {
           const part = input.parts.find(part => part.id === node.partId)
           if (part === undefined) {

@@ -9,7 +9,12 @@ import { createCuttingPlanScene } from '../optimization/cutting-plan-scene'
 
 export function compactTree(tree: CuttingTreeNode): CompactTree {
   if (tree.kind === 'cut') {
-    return { kind: 'cut', cut: tree.cut, first: compactTree(tree.first), second: compactTree(tree.second) }
+    return {
+      kind: 'cut',
+      cut: tree.cut,
+      first: compactTree(tree.first),
+      ...(tree.second === undefined ? {} : { second: compactTree(tree.second) }),
+    }
   }
   return tree.kind === 'part' ? { kind: 'part', partId: tree.partId, copyIndex: tree.copyIndex, orientation: tree.orientation } : { kind: 'waste' }
 }
@@ -20,7 +25,13 @@ function expandTree(tree: CompactTree, region: Rect, settings: SavedPlanContents
   }
   const split = splitRect(region, tree.cut, settings)
   if (split.second === null) {
-    throw new Error('The saved cut leaves no executable remainder.')
+    if (tree.second !== undefined) {
+      throw new Error('The saved cut has a second child but leaves no remainder.')
+    }
+    return { kind: 'cut', region, cut: tree.cut, first: expandTree(tree.first, split.first, settings) }
+  }
+  if (tree.second === undefined) {
+    throw new Error('The saved cut is missing its second child.')
   }
   return { ...tree, region, first: expandTree(tree.first, split.first, settings), second: expandTree(tree.second, split.second, settings) }
 }

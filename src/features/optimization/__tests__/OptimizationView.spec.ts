@@ -693,9 +693,15 @@ describe('Automatic project optimization', () => {
     expect(wrapper.find('table').exists()).toBe(false)
     expect(wrapper.get('#unplaced-parts-heading').text()).toContain('Unplaced parts')
   })
-  it('respects kerf feasibility rather than placing a part with an uncuttable remainder', async () => {
-    const { wrapper, pdfGenerate, catalog, product, start } = await setup()
+  it('places a part when the terminal kerf consumes the remaining strip', async () => {
+    const { wrapper, catalog, product, start } = await setup()
     await catalog.supplierProducts.update(product.id, { ...product, lengthMm: 723, widthMm: 560 })
+    const worker = await start(); worker.complete(); await flushPromises()
+    expect(wrapper.findAll('[aria-label="Panels used"] [data-copy-key]').length).toBeGreaterThan(0)
+  })
+  it('reports parts larger than the usable panel instead of placing them', async () => {
+    const { wrapper, pdfGenerate, catalog, product, start } = await setup()
+    await catalog.supplierProducts.update(product.id, { ...product, lengthMm: 719, widthMm: 560 })
     const worker = await start(); worker.complete(); await flushPromises()
     await showExport(wrapper)
     expect(pdfGenerate.mock.calls.at(-1)?.[0].unplaced).toEqual(expect.arrayContaining([expect.objectContaining({ reason: 'constraintsPreventPlacement' })]))

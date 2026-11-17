@@ -57,6 +57,7 @@ export function fitsWithin(size: Size2D, area: Size2D): boolean {
 /**
  * Splits `rect` with one edge-to-edge (guillotine) cut.
  * `first` spans [start, offset); the kerf spans [offset, offset + kerf); `second` covers the rest.
+ * When the kerf reaches or passes the far edge, `second` is null and the kerf is clipped to `rect`.
  * Throws a `RangeError` unless 0 < offset < extent along the cut axis.
  */
 export function splitRect(rect: Rect, cut: GuillotineCut, settings: Pick<CuttingSettings, 'kerfMm'>): SplitResult {

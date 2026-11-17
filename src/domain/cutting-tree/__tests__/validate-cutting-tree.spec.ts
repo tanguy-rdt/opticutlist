@@ -52,6 +52,10 @@ function cut(
   return { kind: 'cut', region, cut: { axis, offsetMm }, first, second }
 }
 
+function trimCut(region: Rect, axis: 'length' | 'width', offsetMm: number, first: CuttingTreeNode): CutNode {
+  return { kind: 'cut', region, cut: { axis, offsetMm }, first }
+}
+
 function kinds(result: CuttingTreeValidation): string[] {
   return result.valid ? [] : result.issues.map((issue) => issue.kind)
 }
@@ -119,6 +123,20 @@ describe('validateCuttingTree', () => {
       const tree = cut(usable, 'width', 615, waste(r(10, 10, 2480, 615)), waste(r(10, 625, 2480, 615)))
 
       expect(validateCuttingTree(tree, { ...context, settings: { kerfMm: 0, edgeMarginMm: 10 } })).toEqual({ valid: true })
+    })
+
+    it('accepts a terminal cut whose kerf consumes the remaining strip', () => {
+      const kerfPanel = supplierProductSchema.parse({ ...validSupplierProductInput, lengthMm: 1000, widthMm: 300, grainDirection: 'none' })
+      const kerfPart = partSchema.parse({ ...validPartInput, lengthMm: 1000, widthMm: 148, quantity: 2, grainDirection: 'none', rotation: 'forbidden' })
+      const root = cut(
+        r(0, 0, 1000, 300),
+        'width',
+        148,
+        place(r(0, 0, 1000, 148), kerfPart.id, 0),
+        trimCut(r(0, 150.2, 1000, 149.8), 'width', 148, place(r(0, 150.2, 1000, 148), kerfPart.id, 1)),
+      )
+
+      expect(validateCuttingTree(root, { panel: kerfPanel, parts: [kerfPart], settings: { kerfMm: 2.2, edgeMarginMm: 0 } })).toEqual({ valid: true })
     })
 
     it('keeps decimal kerf arithmetic exact', () => {
@@ -445,6 +463,28 @@ describe('validateCuttingTree', () => {
   })
 
   describe('reporting', () => {
+    it('rejects a second child when the kerf leaves no region', () => {
+      const root = cut(
+        r(0, 0, 1000, 300),
+        'width',
+        148,
+        place(r(0, 0, 1000, 148), side.id),
+        cut(r(0, 150.2, 1000, 149.8), 'width', 148, place(r(0, 150.2, 1000, 148), side.id, 1), waste(r(0, 298.2, 1000, 1.8))),
+      )
+      const kerfContext = { ...context, panel: { ...panel, lengthMm: 1000, widthMm: 300 }, parts: [side], settings: { kerfMm: 2.2, edgeMarginMm: 0 } }
+
+      expect(kinds(validateCuttingTree(root, kerfContext))).toContain('cutLeavesNoRemainder')
+    })
+
+    it('reports the missing second child when positive region remains after the kerf', () => {
+      const tree = trimCut(usable, 'length', 720, waste(r(10, 10, 720, 1230)))
+
+      expect(validateCuttingTree(tree, context)).toMatchObject({
+        valid: false,
+        issues: [{ kind: 'missingRegion', path: ['second'] }],
+      })
+    })
+
     it('reports every issue in depth-first order with paths', () => {
       const tree = cut(
         usable,

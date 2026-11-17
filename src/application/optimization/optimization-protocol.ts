@@ -104,7 +104,13 @@ export function hasTreeStructure(root: unknown): boolean {
       ) {
         return false
       }
-      remaining.push(node.first, node.second)
+      remaining.push(node.first)
+      if ('second' in node) {
+        if (!isRecord(node.second)) {
+          return false
+        }
+        remaining.push(node.second)
+      }
     } else if (node.kind === 'part') {
       if (
         !partSchema.shape.id.safeParse(node.partId).success

@@ -94,12 +94,12 @@ interface Slot {
   readonly region: Rect
   /** Creation order, used for deterministic tie-breaking. */
   readonly sequence: number
-  content: PartLeaf | { readonly cut: GuillotineCut; readonly first: Slot; readonly second: Slot } | null
+  content: PartLeaf | { readonly cut: GuillotineCut; readonly first: Slot; readonly second: Slot | null } | null
 }
 
-/** A cut must leave a strictly positive remainder after the kerf, unless the size matches exactly. */
-function fitsAlongAxis(sizeUm: number, extentUm: number, kerfUm: number): boolean {
-  return sizeUm === extentUm || sizeUm + kerfUm < extentUm
+/** The part fits if its own size does; the cut's kerf is accounted for once at the shared boundary. */
+function fitsAlongAxis(sizeUm: number, extentUm: number): boolean {
+  return sizeUm <= extentUm
 }
 
 export function areaUm2(lengthMm: number, widthMm: number): number {
@@ -131,14 +131,16 @@ function toTree(slot: Slot): CuttingTreeNode {
     region: slot.region,
     cut: slot.content.cut,
     first: toTree(slot.content.first),
-    second: toTree(slot.content.second),
+    ...(slot.content.second === null ? {} : { second: toTree(slot.content.second) }),
   }
 }
 
 function collectPlacements(node: CuttingTreeNode, parts: ReadonlyMap<PartId, CuttingTreePartSpec>, out: PlacedPart[]): void {
   if (node.kind === 'cut') {
     collectPlacements(node.first, parts, out)
-    collectPlacements(node.second, parts, out)
+    if (node.second !== undefined) {
+      collectPlacements(node.second, parts, out)
+    }
   } else if (node.kind === 'part') {
     const part = parts.get(node.partId)
     if (part !== undefined) {
@@ -205,8 +207,8 @@ export function planWithStrategy(
     const orientations = fit.orientations.filter((orientation) => {
       const { lengthMm, widthMm } = getOrientedDimensions(part, orientation)
       return (
-        fitsAlongAxis(toPositiveUm(lengthMm), toPositiveUm(usableArea.lengthMm), kerfUm) &&
-        fitsAlongAxis(toPositiveUm(widthMm), toPositiveUm(usableArea.widthMm), kerfUm)
+        fitsAlongAxis(toPositiveUm(lengthMm), toPositiveUm(usableArea.lengthMm)) &&
+        fitsAlongAxis(toPositiveUm(widthMm), toPositiveUm(usableArea.widthMm))
       )
     })
     if (orientations.length === 0) {
@@ -226,8 +228,8 @@ export function planWithStrategy(
     const lengthUm = toPositiveUm(oriented.lengthMm)
     const widthUm = toPositiveUm(oriented.widthMm)
     const fits =
-      fitsAlongAxis(lengthUm, toPositiveUm(slot.region.lengthMm), kerfUm) &&
-      fitsAlongAxis(widthUm, toPositiveUm(slot.region.widthMm), kerfUm)
+      fitsAlongAxis(lengthUm, toPositiveUm(slot.region.lengthMm)) &&
+      fitsAlongAxis(widthUm, toPositiveUm(slot.region.widthMm))
     return fits ? { lengthUm, widthUm } : null
   }
 
@@ -249,21 +251,20 @@ export function planWithStrategy(
       }
       const cut = { axis, offsetMm: toMm(sizeUm) }
       const { first, second } = splitRect(target.region, cut, settings)
-      if (second === null) {
-        throw new Error('Optimizer invariant violated: cut without remainder')
-      }
       const piece = newSlot(first)
-      const rest = newSlot(second)
+      const rest = second === null ? null : newSlot(second)
       target.content = { cut, first: piece, second: rest }
-      created.push(rest)
+      if (rest !== null) {
+        created.push(rest)
+      }
       return piece
     }
 
     // Largest leftover rectangle for each cut order; 0 where no cut is needed on that axis.
     const regionLengthUm = toPositiveUm(slot.region.lengthMm)
     const regionWidthUm = toPositiveUm(slot.region.widthMm)
-    const restLengthUm = regionLengthUm - size.lengthUm - kerfUm
-    const restWidthUm = regionWidthUm - size.widthUm - kerfUm
+    const restLengthUm = Math.max(0, regionLengthUm - size.lengthUm - kerfUm)
+    const restWidthUm = Math.max(0, regionWidthUm - size.widthUm - kerfUm)
     const cutsLength = size.lengthUm < regionLengthUm
     const cutsWidth = size.widthUm < regionWidthUm
     const lengthFirst =

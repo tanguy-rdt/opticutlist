@@ -81,8 +81,8 @@ function intersect(a: UmRect, b: UmRect): UmRect | null {
  *
  * Boundary rules (all compared exactly at 0.001 mm resolution):
  * - The root region equals the usable area (panel minus `edgeMarginMm` on every edge).
- * - A cut offset lies strictly inside its region (0 < offset < extent) and leaves a strictly positive
- *   second region after the kerf (offset + kerf < extent).
+ * - A cut offset lies strictly inside its region (0 < offset < extent). Its second child is present
+ *   exactly when positive region remains after the kerf; otherwise the kerf consumes the remainder.
  * - Each child region equals the region `splitRect` derives from its parent and cut. A child that reaches
  *   outside the parent is out of bounds, one that reaches into the kerf or sibling overlaps,
  *   and one that leaves part of its slot uncovered leaves a missing region.
@@ -128,7 +128,7 @@ export function validateCuttingTree(root: CuttingTreeNode, context: CuttingTreeC
   }
 
   /** Expected child slots, or `null` if the cut itself is invalid. */
-  function checkCut(path: TreePath, node: CutNode, region: UmRect): { first: Rect; second: Rect } | null {
+  function checkCut(path: TreePath, node: CutNode, region: UmRect): { first: Rect; second: Rect | null } | null {
     // Any finite offset is representable; negative ones are reported as out of bounds below.
     const offsetUm = tryToMicrometres(node.cut.offsetMm, -Number.MAX_SAFE_INTEGER)
     if (offsetUm === null) {
@@ -144,9 +144,8 @@ export function validateCuttingTree(root: CuttingTreeNode, context: CuttingTreeC
     }
 
     const { first, second } = splitRect(node.region, node.cut, context.settings)
-    if (second === null) {
+    if (second === null && node.second !== undefined) {
       report(path, { kind: 'cutLeavesNoRemainder', offsetMm: node.cut.offsetMm, kerfMm: context.settings.kerfMm, extentMm })
-      return null
     }
     return { first, second }
   }
@@ -216,7 +215,12 @@ export function validateCuttingTree(root: CuttingTreeNode, context: CuttingTreeC
         {
           const slots = region === null ? null : checkCut(path, node, region)
           visit(node.first, [...path, 'first'], slots && { slot: slots.first, bounds: node.region })
-          visit(node.second, [...path, 'second'], slots && { slot: slots.second, bounds: node.region })
+          if (node.second !== undefined) {
+            const second = slots?.second
+            visit(node.second, [...path, 'second'], second ? { slot: second, bounds: node.region } : null)
+          } else if (slots?.second !== null && slots?.second !== undefined) {
+            report([...path, 'second'], { kind: 'missingRegion', expected: slots.second })
+          }
         }
     }
   }

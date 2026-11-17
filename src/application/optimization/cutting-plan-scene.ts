@@ -61,7 +61,10 @@ export function createCuttingPlanScene(plan: PanelCuttingPlan | null, input: Omi
       switch (node.kind) {
         case 'cut':
           kerfs.push(getKerfRegion(node.region, node.cut, input.settings))
-          pending.push(node.second, node.first)
+          if (node.second !== undefined) {
+            pending.push(node.second)
+          }
+          pending.push(node.first)
           break
         case 'waste':
           waste.push({ ...node.region });

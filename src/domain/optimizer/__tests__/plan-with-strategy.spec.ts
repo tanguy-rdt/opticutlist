@@ -197,22 +197,28 @@ describe('planWithStrategy (largestAreaFirst baseline)', () => {
       expect(plan({ parts: [half], settings: { kerfMm: 0, edgeMarginMm: 10 } }).unplaced).toEqual([])
     })
 
-    it('reports a part that would leave a strip narrower than the kerf', () => {
-      // 2480 − 2478 = 2 mm ≤ 3.2 mm kerf: no cut can produce this part.
+    it('places a part whose terminal kerf consumes a strip narrower than the kerf', () => {
+      // 2480 − 2478 = 2 mm < 3.2 mm kerf: the single trim cut turns the strip into sawdust.
       const almost = part({ lengthMm: 2478, widthMm: 1230, quantity: 1 })
+      const result = plan({ parts: [almost] })
 
-      expect(plan({ parts: [almost] }).unplaced).toEqual([
-        { partId: almost.id, firstCopyIndex: 0, count: 1, reason: { kind: 'remainderNarrowerThanKerf' } },
-      ])
+      expect(result.unplaced).toEqual([])
+      expect(result.tree).toEqual({
+        kind: 'cut',
+        region: { xMm: 10, yMm: 10, lengthMm: 2480, widthMm: 1230 },
+        cut: { axis: 'length', offsetMm: 2478 },
+        first: { kind: 'part', region: { xMm: 10, yMm: 10, lengthMm: 2478, widthMm: 1230 }, partId: almost.id, copyIndex: 0, orientation: 'normal' },
+      })
     })
 
-    it('reports a part that would leave a strip exactly as wide as the kerf', () => {
-      // 2480 − 2476.8 = 3.2 mm: the kerf would consume the whole strip, leaving no second region.
+    it('places a part whose terminal kerf exactly consumes the remaining strip', () => {
+      // 2480 − 2476.8 = 3.2 mm: the kerf consumes the whole strip, leaving no second region.
       const almost = part({ lengthMm: 2476.8, widthMm: 1230, quantity: 1 })
+      const result = plan({ parts: [almost] })
 
-      expect(plan({ parts: [almost] }).unplaced).toEqual([
-        { partId: almost.id, firstCopyIndex: 0, count: 1, reason: { kind: 'remainderNarrowerThanKerf' } },
-      ])
+      expect(result.unplaced).toEqual([])
+      expect(result.tree).toMatchObject({ kind: 'cut', cut: { axis: 'length', offsetMm: 2476.8 } })
+      expect(result.tree).not.toHaveProperty('second')
     })
 
     it('handles decimal kerf exactly', () => {
@@ -224,13 +230,22 @@ describe('planWithStrategy (largestAreaFirst baseline)', () => {
       expect(result.unplaced).toEqual([])
     })
 
-    it('does not place a part that would leave a sliver narrower than the kerf', () => {
-      // After two 824.4 mm parts and kerfs, 824.6 mm remain: a third 824.4 mm part would leave 0.2 mm < 3.3 mm.
+    it('places a third part when the final kerf consumes the remaining sliver', () => {
+      // After two 824.4 mm parts and kerfs, 824.6 mm remain: the third leaves 0.2 mm < 3.3 mm for the last kerf.
       const third = part({ lengthMm: 824.4, widthMm: 1230, quantity: 3 })
+      const result = plan({ parts: [third], settings: { kerfMm: 3.3, edgeMarginMm: 10 } })
 
-      expect(plan({ parts: [third], settings: { kerfMm: 3.3, edgeMarginMm: 10 } }).unplaced).toEqual([
-        { partId: third.id, firstCopyIndex: 2, count: 1, reason: { kind: 'noSpaceLeft' } },
-      ])
+      expect(result.unplaced).toEqual([])
+      expect(result.placements.map((placed) => placed.region.xMm)).toEqual([10, 837.7, 1665.4])
+    })
+
+    it('does not place a third part that is 0.001 mm longer than the remaining region', () => {
+      // Two 824.4 mm parts and two 3.3 mm kerfs leave 824.6 mm; 824.601 mm cannot fit.
+      const parts = [part({ lengthMm: 824.4, widthMm: 1230, quantity: 2 }), part({ id: 'part-long', lengthMm: 824.601, widthMm: 1230, quantity: 1 })]
+      const result = plan({ parts, settings: { kerfMm: 3.3, edgeMarginMm: 10 } })
+
+      expect(result.placements).toHaveLength(2)
+      expect(result.unplaced).toHaveLength(1)
     })
   })
 

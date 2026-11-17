@@ -19,7 +19,11 @@ import { validateProjectPlan } from './validate-project-plan'
 /** Preserve original copy identities while the reusable engine sees only remaining quantities. */
 function remapTree(node: CuttingTreeNode, offsets: ReadonlyMap<PartId, number>): CuttingTreeNode {
   if (node.kind === 'cut') {
-    return { ...node, first: remapTree(node.first, offsets), second: remapTree(node.second, offsets) }
+    return {
+      ...node,
+      first: remapTree(node.first, offsets),
+      ...(node.second === undefined ? {} : { second: remapTree(node.second, offsets) }),
+    }
   }
   return node.kind === 'part' ? { ...node, copyIndex: node.copyIndex + (offsets.get(node.partId) ?? 0) } : node
 }

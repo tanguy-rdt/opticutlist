@@ -27,7 +27,7 @@ export function remapProjectTransfer(file: ProjectTransfer, existing: ExistingId
 
   function tree(node: CompactTree): CompactTree {
     if (node.kind === 'cut') {
-      return { ...node, first: tree(node.first), second: tree(node.second) }
+      return { ...node, first: tree(node.first), ...(node.second === undefined ? {} : { second: tree(node.second) }) }
     }
     return node.kind === 'part' ? { ...node, partId: mapped(partIds, node.partId) } : { ...node }
   }

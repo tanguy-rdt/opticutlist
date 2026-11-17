@@ -22,7 +22,7 @@ const compactTreeShape = z.discriminatedUnion('kind', [
       return compactTreeShape
     },
     get second() {
-      return compactTreeShape
+      return compactTreeShape.optional()
     },
   }),
   z.strictObject({

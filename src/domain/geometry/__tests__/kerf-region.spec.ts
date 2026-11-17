@@ -9,8 +9,8 @@ describe('Executable cut kerf region', () => {
   it('retains zero kerf as a line', () => {
     expect(getKerfRegion(region, { axis: 'length', offsetMm: 30 }, { kerfMm: 0 })).toEqual({ xMm: 35.1, yMm: 2.2, lengthMm: 0, widthMm: 70 })
   })
-  it('rejects non-executable and out-of-range cuts rather than clamping', () => {
-    expect(() => getKerfRegion(region, { axis: 'length', offsetMm: 89 }, { kerfMm: 2 })).toThrow(RangeError)
+  it('clips a terminal kerf to the far edge and rejects out-of-range cuts', () => {
+    expect(getKerfRegion(region, { axis: 'length', offsetMm: 89 }, { kerfMm: 2 })).toEqual({ xMm: 94.1, yMm: 2.2, lengthMm: 1, widthMm: 70 })
     expect(() => getKerfRegion(region, { axis: 'width', offsetMm: Infinity }, { kerfMm: 2 })).toThrow(RangeError)
   })
 })

@@ -146,14 +146,14 @@ Computed geometry values (`Rect`, `Orientation`, results) are plain TypeScript t
 `src/domain/cutting-tree/` models and validates the guillotine cutting tree of **one panel**. It does not know how the tree was produced (optimizer, manual edit or import).
 
 - **Model** (`cutting-tree.ts`): `CuttingTreeNode = CutNode | PartLeaf | WasteLeaf`. Every node stores its `region` (`Rect`) explicitly.
-  - A `CutNode` has one `GuillotineCut` (`axis: length | width`, `offsetMm`) and exactly two children, `first` and `second`, separated by the kerf. Axis `length` is a cut line across the panel length (x); `width` is a cut line across the width (y).
+  - A `CutNode` has one `GuillotineCut` (`axis: length | width`, `offsetMm`), a `first` child, and an optional `second` child after the kerf. The second child is absent when the kerf consumes the entire remainder. Axis `length` is a cut line across the panel length (x); `width` is a cut line across the width (y).
   - A `PartLeaf` places one copy of a part: `partId`, `copyIndex` (0 ≤ index < quantity) and `orientation`.
   - A `WasteLeaf` is an area with no part. Reusable offcut flags are deferred.
   - A `TreePath` (`first`/`second` steps from the root) locates a node.
 - **Validator** (`validate-cutting-tree.ts`): `validateCuttingTree(root, { panel, parts, settings })` returns `{ valid: true }` or every issue with its path, in depth-first order. It recomputes each expected region from the usable area and the cuts (via `splitRect`) and compares declared regions exactly at micrometre resolution. Rules:
   - **Margins:** the root region equals the usable area exactly (`noUsableArea`, `regionOutOfBounds`, `missingRegion`).
   - **Region dimensions:** finite coordinates ≥ 0 and extents ≥ 0.001 mm (`invalidRegion`).
-  - **Cut position:** 0 < offset < extent (`cutOutOfBounds`, `invalidCutOffset` for non-finite values). The cut must leave a strictly positive second region after the kerf (`cutLeavesNoRemainder`).
+  - **Cut position:** 0 < offset < extent (`cutOutOfBounds`, `invalidCutOffset` for non-finite values). Each cut accounts for its kerf exactly once. A positive remainder after the kerf requires a second child; when the kerf reaches or passes the far edge, a second child is invalid and the kerf is clipped to the panel boundary.
   - **Child regions:** each child equals its derived slot. Reaching outside the parent is `regionOutOfBounds`, reaching into the kerf or the sibling is `regionOverlap`, and an uncovered part of the slot is `missingRegion`.
   - **Part leaves:** the part must be known (`unknownPart`), with a copy index in range (`invalidCopyIndex`), placed at most once per tree (`duplicatePlacement`). Material and thickness must match exactly (`materialMismatch`, `thicknessMismatch`). Grain and rotation must permit the orientation (`orientationNotAllowed`). The region must equal the oriented part size exactly (`partSizeMismatch`); extra space must be cut off into waste.
   - **Structure:** a node object referenced twice (DAG or cycle) is `reusedNode` and is not revisited.
@@ -167,8 +167,8 @@ Exact region equality makes the leaves tile the usable area minus kerfs, so no g
 - **Entry point** (`optimize-panel.ts`): `optimizePanel({ panel, parts, settings })` runs every strategy and returns `{ ok: true, strategy, plan, comparison }`. It takes a supplier product or stock item, schema-validated parts with unique IDs (duplicates throw) and `CuttingSettings`.
   - Otherwise it returns `{ ok: false, error }` with `noUsableArea`, or `noValidCandidate` when every candidate was rejected (the comparison is included).
 - **Single strategy** (`plan-with-strategy.ts`): `planWithStrategy(input, strategy)` builds and validates one candidate.
-- **Pre-check:** each part goes through `checkPartFit` against the empty panel. That covers material, exact thickness, margins, grain, rotation and size. Each orientation must also be producible by a cut, i.e. size = extent or size + kerf < extent.
-  - Parts that fail are reported as `cannotFitPanel` (with the fit issues), or as `remainderNarrowerThanKerf` when the only leftover strip would be ≤ kerf.
+- **Pre-check:** each part goes through `checkPartFit` against the empty panel. That covers material, exact thickness, margins, grain, rotation and size. Fit is inclusive; each actual separating cut accounts for the shared kerf once.
+  - Parts that fail are reported as `cannotFitPanel` (with the fit issues). `remainderNarrowerThanKerf` remains a readable legacy diagnostic; a terminal cut may now consume such a remainder instead of rejecting an otherwise valid fit.
 - **Quantities:** copies are expanded lazily per part and taken in increasing `copyIndex` order, keeping the original `partId`. Very large quantities therefore cost nothing up front.
 - **Strategies** (`PLACEMENT_STRATEGIES`, listed in tie-break priority order). Stable sorting keeps input order among equal parts. Orientations are always tried `normal` before `rotated`.
   1. `largestAreaFirst` (baseline, unchanged): region-driven. Free regions are filled depth-first, the strip beside a part before the larger remainder. Each region takes the first part that can be cut from it, with parts ordered by area descending, then longest side descending.

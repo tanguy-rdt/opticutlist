@@ -59,6 +59,27 @@ describe('project saved cutting plans', () => {
     expect(value).toEqual(before)
     expect(await reopened.stockItems.list()).toEqual(inventory)
   })
+  it('round-trips an optimizer trim cut through the compact saved-plan payload', async () => {
+    const { plans } = await setup()
+    const trimProduct = supplierProductSchema.parse({ ...product, lengthMm: 1000, widthMm: 300 })
+    const trimPart = partSchema.parse({ ...part, lengthMm: 1000, widthMm: 148, quantity: 2, rotation: 'forbidden' })
+    const settings = { kerfMm: 2.2, edgeMarginMm: 0 }
+    const result = optimizeProject({ panels: [{ product: trimProduct, quantity: 1 }], parts: [trimPart], settings })
+    if (!result.ok) throw new Error(result.error.message)
+    const snapshot = panelSnapshotSchema.parse({ id: trimProduct.id, name: trimProduct.name, materialId: trimProduct.materialId, lengthMm: trimProduct.lengthMm, widthMm: trimProduct.widthMm, thicknessMm: trimProduct.thicknessMm, grainDirection: trimProduct.grainDirection })
+    const value: SavePlanInput = {
+      plan: result.plan,
+      parts: [trimPart],
+      settings,
+      sources: [{ product: snapshot, quantity: 1, materialName: validMaterialInput.name, supplierName: validSupplierInput.name }],
+      editedPanelIndices: [],
+    }
+
+    expect(await plans.save(metadata, value)).toMatchObject({ ok: true })
+    const opened = await plans.get(metadata.id)
+    if (!opened.ok) throw new Error(JSON.stringify(opened.error))
+    expect(opened.value.plan).toEqual(result.plan)
+  })
   it('persists accepted edits without persisting optimizer baselines or Undo/Redo history', async () => {
     const { plans, persistence } = await setup()
     const value = input()

@@ -22,7 +22,9 @@ function findLeaf(node: CuttingTreeNode, copy: PlacedCopy): PartLeaf | null {
   if (node.kind === 'part') {
     return sameCopy(node, copy) ? node : null
   }
-  return node.kind === 'cut' ? findLeaf(node.first, copy) ?? findLeaf(node.second, copy) : null
+  return node.kind === 'cut'
+    ? findLeaf(node.first, copy) ?? (node.second === undefined ? null : findLeaf(node.second, copy))
+    : null
 }
 
 function replace(node: CuttingTreeNode, target: CuttingTreeNode, replacement: CuttingTreeNode): CuttingTreeNode {
@@ -33,17 +35,18 @@ function replace(node: CuttingTreeNode, target: CuttingTreeNode, replacement: Cu
     return node
   }
   const first = replace(node.first, target, replacement)
-  const second = replace(node.second, target, replacement)
-  return first === node.first && second === node.second ? node : { ...node, first, second }
+  const second = node.second === undefined ? undefined : replace(node.second, target, replacement)
+  return first === node.first && second === node.second
+    ? node
+    : { ...node, first, ...(second === undefined ? {} : { second }) }
 }
 
 function sameSize(size: Size2D, region: Rect): boolean {
   return toPositiveUm(size.lengthMm) === toPositiveUm(region.lengthMm) && toPositiveUm(size.widthMm) === toPositiveUm(region.widthMm)
 }
 
-function canTrim(size: Size2D, region: Rect, kerfMm: number): boolean {
-  const kerf = toNonNegativeUm(kerfMm)
-  const fits = (sizeUm: number, extentUm: number) => sizeUm === extentUm || sizeUm + kerf < extentUm
+function canTrim(size: Size2D, region: Rect): boolean {
+  const fits = (sizeUm: number, extentUm: number) => sizeUm <= extentUm
   return fits(toPositiveUm(size.lengthMm), toPositiveUm(region.lengthMm)) && fits(toPositiveUm(size.widthMm), toPositiveUm(region.widthMm))
 }
 
@@ -56,7 +59,7 @@ function rotationRegions(node: CuttingTreeNode, leaf: PartLeaf): { count: number
     return { count: 1, regions: node === leaf ? [node] : [] }
   }
   const first = rotationRegions(node.first, leaf)
-  const second = rotationRegions(node.second, leaf)
+  const second = node.second === undefined ? { count: 0, regions: [] } : rotationRegions(node.second, leaf)
   const count = first.count + second.count
   const regions = [...first.regions, ...second.regions]
   if (
@@ -75,29 +78,23 @@ function trimmedLeaf(region: Rect, size: Size2D, leaf: PartLeaf, orientation: Or
   if (toPositiveUm(size.lengthMm) !== toPositiveUm(region.lengthMm)) {
     const cut = { axis: 'length' as const, offsetMm: size.lengthMm }
     const { first, second } = splitRect(region, cut, context.settings)
-    if (second === null) {
-      throw new RangeError('Cut must retain a waste region')
-    }
     return {
       kind: 'cut',
       region,
       cut,
       first: trimmedLeaf(first, size, leaf, orientation, context),
-      second: { kind: 'waste', region: second }
+      ...(second === null ? {} : { second: { kind: 'waste' as const, region: second } })
     }
   }
   if (toPositiveUm(size.widthMm) !== toPositiveUm(region.widthMm)) {
     const cut = { axis: 'width' as const, offsetMm: size.widthMm }
     const { first, second } = splitRect(region, cut, context.settings)
-    if (second === null) {
-      throw new RangeError('Cut must retain a waste region')
-    }
     return {
       kind: 'cut',
       region,
       cut,
       first: trimmedLeaf(first, size, leaf, orientation, context),
-      second: { kind: 'waste', region: second }
+      ...(second === null ? {} : { second: { kind: 'waste' as const, region: second } })
     }
   }
   return { ...leaf, region, orientation }
@@ -125,7 +122,7 @@ export function editCuttingTree(root: CuttingTreeNode, context: CuttingTreeConte
         return reject(part.grainDirection === 'none' || context.panel.grainDirection === 'none' ? 'This part forbids 90-degree rotation.' : 'The rotated grain would not match the panel grain.')
       }
       const size = getOrientedDimensions(part, orientation)
-      const target = rotationRegions(root, leaf).regions.find(node => canTrim(size, node.region, context.settings.kerfMm))
+      const target = rotationRegions(root, leaf).regions.find(node => canTrim(size, node.region))
       if (target === undefined) {
         return reject('Rotation cannot fit the reserved region with valid kerf cuts. Neighboring parts and margins cannot move.')
       }
