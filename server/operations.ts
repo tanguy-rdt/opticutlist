@@ -138,6 +138,10 @@ export function createHandlers(services: StorageServices) {
       method: operations['parts.update'].method,
       execute: handle(operations['parts.update'].args, args => services.projects.parts(args[0]).update(args[1], args[2]))
     },
+    'parts/deleteAll': {
+      method: operations['parts.deleteAll'].method,
+      execute: handle(operations['parts.deleteAll'].args, args => services.projects.parts(args[0]).deleteAll())
+    },
     'parts/delete': {
       method: operations['parts.delete'].method,
       execute: handle(operations['parts.delete'].args, args => services.projects.parts(args[0]).delete(args[1]))

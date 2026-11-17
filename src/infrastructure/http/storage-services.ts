@@ -116,6 +116,7 @@ export function createHttpStorageServices(base = '/api/v1/'): StorageServices {
         createMany: (records) => call('parts.createMany', operations['parts.createMany'], [projectId, [...records]]),
         update: (id, record) => call('parts.update', operations['parts.update'], [projectId, id, record]),
         delete: (id) => call('parts.delete', operations['parts.delete'], [projectId, id]),
+        deleteAll: () => call('parts.deleteAll', operations['parts.deleteAll'], [projectId]),
       }),
     },
     currentResults: {

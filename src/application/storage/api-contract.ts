@@ -119,6 +119,7 @@ export const operations = {
   'parts.createMany': operation('POST', z.tuple([cuttingProjectIdSchema, z.array(z.unknown())]), z.array(partSchema)),
   'parts.update': operation('PUT', z.tuple([cuttingProjectIdSchema, partIdSchema, z.unknown()]), partSchema),
   'parts.delete': operation('DELETE', z.tuple([cuttingProjectIdSchema, partIdSchema]), empty),
+  'parts.deleteAll': operation('DELETE', z.tuple([cuttingProjectIdSchema]), z.number().int().nonnegative()),
   'projects.deletionPreview': operation('GET', z.tuple([cuttingProjectIdSchema]), z.strictObject({ restorationIssues: z.array(z.string()) })),
   'projects.delete': operation('DELETE', z.tuple([cuttingProjectIdSchema, z.enum(['keep', 'restore'])]), empty),
   'projects.legacyParts': operation('GET', z.tuple([]), z.array(partSchema)),

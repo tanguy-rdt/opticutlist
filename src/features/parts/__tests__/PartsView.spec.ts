@@ -37,6 +37,7 @@ const part = partSchema.parse(validPartInput)
 const updated = partSchema.parse({ ...part, name: 'Updated panel', quantity: 3, grainDirection: 'width', rotation: 'forbidden' })
 const wrappers: VueWrapper[] = []
 const failure = { ok: false, error: { kind: 'storageFailure', message: 'Disk full' } } as const
+type ScopedPartRepository = Repository<typeof part> & { deleteAll: () => Promise<PersistenceResult<number>> }
 
 function fakeRepository<Entity extends { id: string }>(record: Entity, records: readonly Entity[] = []) {
   return {
@@ -48,9 +49,14 @@ function fakeRepository<Entity extends { id: string }>(record: Entity, records: 
   }
 }
 function setup() {
-  return { parts: fakeRepository(part), materials: fakeRepository(material, [material]), projects: fakeRepository(project), products: fakeRepository(supplierProductSchema.parse(validSupplierProductInput)) }
+  return {
+    parts: { ...fakeRepository(part), deleteAll: vi.fn<ScopedPartRepository['deleteAll']>().mockResolvedValue({ ok: true, value: 0 }) },
+    materials: fakeRepository(material, [material]),
+    projects: fakeRepository(project),
+    products: fakeRepository(supplierProductSchema.parse(validSupplierProductInput)),
+  }
 }
-function render(repositories: { parts: Repository<typeof part>; materials: Repository<typeof material>; projects?: Repository<typeof project>; products?: Repository<ReturnType<typeof supplierProductSchema.parse>>; stock?: Repository<StockItem> }, transfer?: PartsTransferService) {
+function render(repositories: { parts: ScopedPartRepository; materials: Repository<typeof material>; projects?: Repository<typeof project>; products?: Repository<ReturnType<typeof supplierProductSchema.parse>>; stock?: Repository<StockItem> }, transfer?: PartsTransferService) {
   const wrapper = mount(defineComponent({ components: { PartsView, AppToastHost }, template: '<PartsView /><AppToastHost />' }), {
     attachTo: document.body,
     global: {
@@ -291,7 +297,7 @@ describe('PartsView', () => {
     expect(repositories.parts.update).not.toHaveBeenCalled()
   })
 
-  it('requires confirmation and clears an edited part after deleting it', async () => {
+  it('deletes an edited part immediately and clears it from the view', async () => {
     const repositories = setup()
     repositories.parts.list.mockResolvedValueOnce({ ok: true, value: [part] }).mockResolvedValue({ ok: true, value: [] })
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
@@ -300,16 +306,65 @@ describe('PartsView', () => {
     await wrapper.get(`button[aria-label="Edit ${part.name}"]`).trigger('click')
     const action = wrapper.get(`button[aria-label="Delete ${part.name}"]`)
     await action.trigger('click')
-    expect(repositories.parts.delete).not.toHaveBeenCalled()
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining(part.name))
-    confirm.mockReturnValue(true)
-    await action.trigger('click')
     await flushPromises()
     expect(repositories.parts.delete).toHaveBeenCalledExactlyOnceWith(part.id)
+    expect(confirm).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('No parts yet')
     expect(wrapper.find('dialog').exists()).toBe(false)
     expect(wrapper.get('[role="status"]').text()).toBe('Part deleted')
     expect(wrapper.find('dialog').exists()).toBe(false)
+  })
+
+  it('does not show the bulk delete action when there are no parts', async () => {
+    const wrapper = render(setup())
+    await flushPromises()
+    expect(wrapper.text()).toContain('No parts yet')
+    expect(wrapper.findAll('button').some(candidate => candidate.text() === 'Delete all parts')).toBe(false)
+  })
+
+  it('shows the part count before bulk deletion and lets the user cancel', async () => {
+    const repositories = setup()
+    const secondPart = partSchema.parse({ ...part, id: 'second-part', name: 'Second panel' })
+    repositories.parts.list.mockResolvedValue({ ok: true, value: [part, secondPart] })
+    const wrapper = render(repositories)
+    await flushPromises()
+    await button(wrapper, 'Delete all parts').trigger('click')
+    expect(wrapper.get('dialog').text()).toContain('All 2 parts in this project will be permanently deleted.')
+    expect(wrapper.get('dialog').text()).toContain('This cannot be undone.')
+    await button(wrapper, 'Cancel').trigger('click')
+    expect(wrapper.find('dialog').exists()).toBe(false)
+    expect(repositories.parts.deleteAll).not.toHaveBeenCalled()
+  })
+
+  it('bulk deletes all parts and returns to the empty state', async () => {
+    const repositories = setup()
+    const secondPart = partSchema.parse({ ...part, id: 'second-part', name: 'Second panel' })
+    repositories.parts.list.mockResolvedValueOnce({ ok: true, value: [part, secondPart] }).mockResolvedValue({ ok: true, value: [] })
+    repositories.parts.deleteAll.mockResolvedValue({ ok: true, value: 2 })
+    const wrapper = render(repositories)
+    await flushPromises()
+    await button(wrapper, 'Delete all parts').trigger('click')
+    await button(wrapper, 'Delete all 2 parts').trigger('click')
+    await flushPromises()
+    expect(repositories.parts.deleteAll).toHaveBeenCalledExactlyOnceWith()
+    expect(repositories.parts.delete).not.toHaveBeenCalled()
+    expect(wrapper.find('dialog').exists()).toBe(false)
+    expect(wrapper.text()).toContain('No parts yet')
+    expect(wrapper.get('[role="status"]').text()).toBe('All parts deleted')
+  })
+
+  it('keeps parts visible and the bulk dialog open after deletion fails', async () => {
+    const repositories = setup()
+    repositories.parts.list.mockResolvedValue({ ok: true, value: [part] })
+    repositories.parts.deleteAll.mockResolvedValue(failure)
+    const wrapper = render(repositories)
+    await flushPromises()
+    await button(wrapper, 'Delete all parts').trigger('click')
+    await button(wrapper, 'Delete all 1 part').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('dialog [role="alert"]').text()).toContain('Could not access local storage')
+    expect(wrapper.get('tbody').text()).toContain(part.name)
+    expect(repositories.parts.deleteAll).toHaveBeenCalledExactlyOnceWith()
   })
 
   it('handles read errors with retry without claiming the library is empty', async () => {
@@ -404,7 +459,6 @@ describe('PartsView', () => {
     const repositories = setup()
     repositories.parts.list.mockResolvedValue({ ok: true, value: [part] })
     repositories.parts.delete.mockResolvedValue(failure)
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     const wrapper = render(repositories)
     await flushPromises()
     await wrapper.get(`button[aria-label="Delete ${part.name}"]`).trigger('click')

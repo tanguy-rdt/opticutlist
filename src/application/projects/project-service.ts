@@ -11,6 +11,7 @@ import type { Persistence, PersistenceResult, Repositories, Repository } from '.
 
 export interface ProjectPartsRepository extends Repository<Part> {
   createMany(records: readonly unknown[]): Promise<PersistenceResult<readonly Part[]>>
+  deleteAll(): Promise<PersistenceResult<number>>
 }
 
 export interface ProjectService {
@@ -230,6 +231,20 @@ export function createProjectService(persistence: Persistence): ProjectService {
         }
         const owner = await repositories.projects.update(projectId, { ...project, partIds: project.partIds.filter(partId => partId !== id) })
         return owner.ok ? { ok: true, value: undefined } : owner
+      }),
+      deleteAll: () => withProject(async (repositories, project) => {
+        const partIds = [...project.partIds]
+        if (partIds.length === 0) {
+          return { ok: true, value: 0 }
+        }
+        for (const id of partIds) {
+          const removed = await repositories.parts.delete(id)
+          if (!removed.ok) {
+            return removed
+          }
+        }
+        const owner = await repositories.projects.update(projectId, { ...project, partIds: [] })
+        return owner.ok ? { ok: true, value: partIds.length } : owner
       }),
     }
   }

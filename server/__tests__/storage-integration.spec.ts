@@ -120,6 +120,13 @@ for (const mode of ['browser', 'server'] as const) {
         expect((await second.projects.parts(project.id).update(part.id, { ...part, thicknessMm: 0 })).ok).toBe(false)
         expect(value(await first.projects.parts(project.id).get(part.id))).toEqual(part)
 
+        const temporaryPart = partSchema.parse({ ...part, id: 'temporary-bulk-part' })
+        value(await first.projects.parts(project.id).create(temporaryPart))
+        expect(value(await second.projects.parts(project.id).deleteAll())).toBe(2)
+        expect(value(await first.projects.parts(project.id).list())).toEqual([])
+        expect(value(await second.projects.projects.get(project.id)).partIds).toEqual([])
+        value(await first.projects.parts(project.id).create(part))
+
         const catalog = value(await second.catalogTransfer.preview(value(await first.catalogTransfer.export())))
         expect(catalog.conflicts).toBe(0)
         expect(catalog.reused).toBe(3)

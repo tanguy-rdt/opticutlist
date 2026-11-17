@@ -6,6 +6,7 @@ import { useStockRepository } from '@/ui/composables/use-stock-repository'
 import type { Material } from '@/domain/model/material'
 import type { Part } from '@/domain/model/part'
 import AppIcon from '@/ui/components/common/AppIcon.vue'
+import AppButton from '@/ui/components/common/AppButton.vue'
 import AppSplitButton from '@/ui/components/common/AppSplitButton.vue'
 import { useToastStore } from '@/ui/stores/toast-store'
 import { persistenceErrorMessage } from '@/ui/utils/persistence-error-message'
@@ -43,6 +44,8 @@ const editing = shallowRef<Part | null>(null)
 const formOpen = ref(false)
 const formVersion = ref(0)
 const partForm = ref<InstanceType<typeof PartForm> | null>(null)
+const bulkDialogOpen = ref(false)
+const bulkDeleteError = ref('')
 
 async function loadMaterials(): Promise<void> {
   const [materialResult, project, products, stock] = await Promise.all([
@@ -126,9 +129,6 @@ async function remove(part: Part): Promise<void> {
   if (busy.value || loading.value) {
     return
   }
-  if (!window.confirm(`Delete “${part.name}”? This cannot be undone.`)) {
-    return
-  }
   busy.value = true
   operationError.value = ''
   const result = await repository.delete(part.id)
@@ -140,6 +140,41 @@ async function remove(part: Part): Promise<void> {
     await load()
   } else {
     operationError.value = persistenceErrorMessage(result.error, 'Part')
+  }
+  busy.value = false
+}
+
+function openBulkDeleteDialog(): void {
+  if (busy.value || loading.value || loadError.value || formOpen.value || parts.value.length === 0) {
+    return
+  }
+  bulkDeleteError.value = ''
+  bulkDialogOpen.value = true
+}
+
+function closeBulkDeleteDialog(): void {
+  if (!busy.value) {
+    bulkDialogOpen.value = false
+    bulkDeleteError.value = ''
+  }
+}
+
+async function deleteAllParts(): Promise<void> {
+  if (busy.value || loading.value || parts.value.length === 0) {
+    return
+  }
+  busy.value = true
+  bulkDeleteError.value = ''
+  const result = await repository.deleteAll()
+  if (result.ok) {
+    bulkDialogOpen.value = false
+    formOpen.value = false
+    editing.value = null
+    selectedId.value = null
+    toasts.success('All parts deleted')
+    await load()
+  } else {
+    bulkDeleteError.value = persistenceErrorMessage(result.error, 'Part')
   }
   busy.value = false
 }
@@ -263,7 +298,7 @@ onMounted(load)
         class="panel min-w-0 overflow-hidden"
         :aria-busy="loading"
       >
-        <div class="flex items-center gap-3 border-b border-line p-4">
+        <div class="flex flex-wrap items-center gap-3 border-b border-line p-4">
           <div class="field flex min-w-0 flex-1 items-center gap-2 focus-within:ring-2 focus-within:ring-accent">
             <AppIcon
               name="search"
@@ -277,6 +312,19 @@ onMounted(load)
               placeholder="Search parts…"
             >
           </div>
+          <AppButton
+            v-if="parts.length > 0"
+            variant="destructive"
+            size="small"
+            :disabled="busy || loading || Boolean(loadError) || formOpen"
+            @click="openBulkDeleteDialog"
+          >
+            <AppIcon
+              name="delete"
+              class="size-4"
+            />
+            Delete all parts
+          </AppButton>
         </div>
         <p
           v-if="loading"
@@ -576,6 +624,44 @@ onMounted(load)
         @save="save"
         @cancel="closeForm"
       />
+    </AppDialog>
+    <AppDialog
+      v-if="bulkDialogOpen"
+      title="Delete all parts"
+      :busy="busy"
+      size="small"
+      close-label="Cancel bulk deletion"
+      @close="closeBulkDeleteDialog"
+    >
+      <p class="text-sm text-muted">
+        All {{ parts.length }} part{{ parts.length === 1 ? '' : 's' }} in this project will be permanently deleted.
+      </p>
+      <p class="mt-2 text-sm font-medium text-danger">
+        This cannot be undone.
+      </p>
+      <p
+        v-if="bulkDeleteError"
+        role="alert"
+        class="mt-4 text-sm text-danger"
+      >
+        {{ bulkDeleteError }}
+      </p>
+      <div class="dialog-actions mt-6">
+        <AppButton
+          variant="secondary"
+          :disabled="busy"
+          @click="closeBulkDeleteDialog"
+        >
+          Cancel
+        </AppButton>
+        <AppButton
+          variant="destructive"
+          :loading="busy"
+          @click="deleteAllParts"
+        >
+          Delete all {{ parts.length }} {{ parts.length === 1 ? 'part' : 'parts' }}
+        </AppButton>
+      </div>
     </AppDialog>
   </section>
 </template>

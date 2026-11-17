@@ -293,4 +293,28 @@ describe('Project ownership and selections', () => {
     expect(value(await service.projects.get(first.id)).partIds).toEqual([])
   })
 
+  it('bulk deletes only the project-owned parts and persists cleared ownership', async () => {
+    await selectMaterial(first.id)
+    await selectMaterial(second.id)
+    const secondPart = partSchema.parse({ ...part, id: 'second-project-part' })
+    value(await service.parts(first.id).create(part))
+    value(await service.parts(second.id).create(secondPart))
+
+    expect(value(await service.parts(first.id).deleteAll())).toBe(1)
+    expect(value(await service.parts(first.id).list())).toEqual([])
+    expect(value(await service.projects.get(first.id)).partIds).toEqual([])
+    expect(value(await service.parts(second.id).list())).toEqual([secondPart])
+    expect(value(await service.projects.get(second.id)).partIds).toEqual([secondPart.id])
+
+    const reopened = createProjectService(connect())
+    expect(value(await reopened.parts(first.id).list())).toEqual([])
+    expect(value(await reopened.parts(second.id).list())).toEqual([secondPart])
+  })
+
+  it('returns zero without changing an empty project when deleting all parts', async () => {
+    expect(value(await service.parts(first.id).deleteAll())).toBe(0)
+    expect(value(await service.projects.get(first.id))).toEqual(first)
+    expect(value(await persistence.parts.list())).toEqual([])
+  })
+
 })
