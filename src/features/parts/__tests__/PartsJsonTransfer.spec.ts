@@ -91,13 +91,15 @@ describe('Parts JSON actions', () => {
 
     await wrapper.get('#import-all-parts-material').trigger('click')
     await wrapper.get(`[role="option"][data-value="${alternateMaterial.id}"]`).trigger('click')
-    expect(wrapper.text()).toContain(`Will assign ${alternateMaterial.name} to all 2 imported parts.`)
-    await button(wrapper, 'Apply to all parts').trigger('click')
+    expect(wrapper.text()).toContain('2 parts')
+    await button(wrapper, 'Apply to all').trigger('click')
+    expect(wrapper.get('[role="status"]').text()).toContain('Applied to 2 parts')
     expect(wrapper.get('#import-part-material-0').text()).toContain(alternateMaterial.name)
     expect(wrapper.get('#import-part-material-1').text()).toContain(alternateMaterial.name)
 
     await wrapper.get('#import-part-material-1').trigger('click')
     await wrapper.get(`[role="option"][data-value="${material.id}"]`).trigger('click')
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
@@ -110,12 +112,15 @@ describe('Parts JSON actions', () => {
     await select(wrapper)
     await wrapper.get('#import-all-parts-material').trigger('click')
     await wrapper.get(`[role="option"][data-value="${material.id}"]`).trigger('click')
-    expect(button(wrapper, 'Apply to all parts').attributes('disabled')).toBeUndefined()
+    expect(button(wrapper, 'Apply to all').attributes('disabled')).toBeUndefined()
+    await button(wrapper, 'Apply to all').trigger('click')
+    expect(wrapper.get('[role="status"]').text()).toContain('Applied to 1 part')
 
     await select(wrapper, 'replacement.oclparts.json')
 
     expect(wrapper.get('#import-all-parts-material').text()).toContain('Select a material')
-    expect(button(wrapper, 'Apply to all parts').attributes('disabled')).toBeDefined()
+    expect(button(wrapper, 'Apply to all').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
   })
 
   it('shows CAD defaults and requires choosing an omitted material before import', async () => {
