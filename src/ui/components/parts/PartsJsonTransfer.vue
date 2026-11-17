@@ -22,6 +22,8 @@ const toasts = useToastStore()
 const preview = shallowRef<PartsImportPreview | null>(null)
 const materialIds = ref<readonly (MaterialId | null)[]>([])
 const options = computed(() => preview.value?.materials.map(material => ({ value: material.id, name: material.name, group: material.category, presetId: material.libraryPresetId })) ?? [])
+const allPartsMaterialId = ref<MaterialId | null>(null)
+const allPartsMaterial = computed(() => options.value.find(material => material.value === allPartsMaterialId.value))
 let generation = 0
 onBeforeUnmount(() => {
   generation++
@@ -36,6 +38,7 @@ function start(): void {
   preview.value = null;
   error.value = '';
   materialIds.value = []
+  allPartsMaterialId.value = null
 }
 
 function close(): void {
@@ -57,6 +60,7 @@ async function select(event: Event): Promise<void> {
   busy.value = true;
   error.value = '';
   preview.value = null
+  allPartsMaterialId.value = null
   try {
     const result = await service.preview(projectId, await file.text())
     if (current !== generation) {
@@ -83,6 +87,19 @@ async function select(event: Event): Promise<void> {
 function choose(index: number, value: string): void {
   const parsed = materialIdSchema.safeParse(value)
   materialIds.value = materialIds.value.map((id, position) => position === index ? parsed.success ? parsed.data : null : id)
+}
+
+function chooseAllPartsMaterial(value: string): void {
+  const parsed = materialIdSchema.safeParse(value)
+  allPartsMaterialId.value = parsed.success ? parsed.data : null
+}
+
+function applyToAllParts(): void {
+  const materialId = allPartsMaterialId.value
+  if (!preview.value || !materialId || !options.value.some(material => material.value === materialId) || busy.value || props.disabled) {
+    return
+  }
+  materialIds.value = preview.value.file.parts.map(() => materialId)
 }
 
 async function confirm(): Promise<void> {
@@ -185,6 +202,41 @@ async function confirm(): Promise<void> {
               Materials
             </RouterLink> before importing.
           </p>
+          <div
+            v-if="preview.file.parts.length && options.length"
+            class="rounded-xl border border-line bg-quiet-surface p-3"
+          >
+            <div class="flex flex-col gap-2 sm:flex-row sm:items-end">
+              <div class="min-w-0 flex-1">
+                <label
+                  for="import-all-parts-material"
+                  class="mb-1 block text-xs font-medium"
+                >Material for all parts</label>
+                <MaterialSelector
+                  id="import-all-parts-material"
+                  :model-value="allPartsMaterialId ?? ''"
+                  :options="options"
+                  :disabled="busy || disabled || !options.length"
+                  :allow-custom-creation="false"
+                  @update:model-value="chooseAllPartsMaterial"
+                />
+                <p
+                  class="mt-1 text-xs text-muted"
+                  aria-live="polite"
+                >
+                  {{ allPartsMaterial ? `Will assign ${allPartsMaterial.name} to all ${preview.file.parts.length} imported parts.` : 'Choose a material to preview the bulk assignment.' }}
+                </p>
+              </div>
+              <AppButton
+                type="button"
+                variant="secondary"
+                :disabled="busy || disabled || !allPartsMaterial || !preview.file.parts.length"
+                @click="applyToAllParts"
+              >
+                Apply to all parts
+              </AppButton>
+            </div>
+          </div>
           <ul class="max-h-[45vh] space-y-3 overflow-y-auto pr-1">
             <li
               v-for="(part, index) in preview.file.parts"

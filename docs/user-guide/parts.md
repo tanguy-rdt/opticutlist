@@ -42,6 +42,8 @@ Changing selections does not silently replace a part's material. If older unassi
 
 To add an existing parts file, open the menu beside **New part** and choose **Import parts**. See [import instructions](files.md#import-a-parts-list).
 
+In the import preview, choose a project material under **Material for all parts** to see what will be applied, then select **Apply to all parts**. You can still change any part's material individually before importing.
+
 ---
 
 **Continue exploring:** [Optimize cuts](optimization.md) · [Import parts](files.md#import-a-parts-list) · [Documentation home](../README.md)
