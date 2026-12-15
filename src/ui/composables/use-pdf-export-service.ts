@@ -8,7 +8,7 @@ export function useCuttingPlanPdfService(): CuttingPlanPdfService | undefined {
 }
 
 /** Browser download only; generation and validation belong to the application service. */
-export function downloadCuttingPlanPdf(bytes: Uint8Array<ArrayBuffer>): void {
+export function downloadCuttingPlanPdf(bytes: Uint8Array<ArrayBuffer>, filename = 'opticutlist-cutting-plan.pdf'): void {
   const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }))
   const link = document.createElement('a')
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -21,7 +21,7 @@ export function downloadCuttingPlanPdf(bytes: Uint8Array<ArrayBuffer>): void {
   }
   try {
     link.href = url
-    link.download = 'opticutlist-cutting-plan.pdf'
+    link.download = filename
     document.body.append(link)
     link.click()
     // Native downloads have no completion event. Retain the URL for a generous reading

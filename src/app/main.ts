@@ -17,6 +17,8 @@ import { materialRepositoryKey } from '@/ui/composables/use-material-repository'
 import { createConfiguredStorage } from './persistence'
 import { createCuttingPlanPdfService } from '@/application/export/cutting-plan-pdf-service'
 import { cuttingPlanPdfServiceKey } from '@/ui/composables/use-pdf-export-service'
+import { createStockLabelService } from '@/application/export/stock-label-service'
+import { stockLabelServiceKey } from '@/ui/composables/use-stock-label-service'
 
 import App from '@/ui/layouts/App.vue'
 import { createAppPinia } from './pinia'
@@ -54,6 +56,18 @@ app.provide(cuttingPlanPdfServiceKey, createCuttingPlanPdfService({
     return generateProjectCuttingPdf(document)
   }
 }, storage.pricing))
+app.provide(stockLabelServiceKey, createStockLabelService({
+  stockItems: storage.stockRead,
+  materials: catalog.materials,
+  mode: storage.mode,
+  location: () => ({ origin: window.location.origin, basePath: import.meta.env.BASE_URL }),
+  pdf: {
+    generate: async (document, signal) => {
+      const { generateStockLabelPdf } = await import('@/infrastructure/pdf/stock-label-pdf')
+      return generateStockLabelPdf(document, signal)
+    },
+  },
+}))
 app.onUnmount(() => {
   storage.close()
 })

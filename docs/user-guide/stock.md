@@ -21,6 +21,16 @@ For a panel not represented by a catalog product:
 
 Use this global Stock page to search, inspect, edit or delete owned items. Read confirmation messages carefully. A change may be rejected if another operation has already used or changed the item.
 
+## Print labels
+
+Choose **Print label** on a Stock row to preview a PDF label for that panel or offcut. The label includes a QR code, material name, length × width × thickness, item type and grain direction when defined. The default size is **40 × 30 mm**; **50 × 30 mm**, **50 × 40 mm** and a custom size from **20–50 mm wide** and **20–80 mm high** are also available. Copies default to the StockItem quantity, up to 100. Each copy is a separate page in the PDF.
+
+The preview shows the PDF that Download PDF and Print use. Print opens the PDF in a new tab; use that viewer's print control and choose **100% / Actual size** (not Fit or Scale to page). Select the same paper size as the label in the printer driver. The layout reserves at most 48 mm of printable width for printers such as the Phomemo M110. Check alignment and scan quality with your printer before labeling a large quantity.
+
+In a self-hosted server deployment, the QR code links to this Stock item in the app. A localhost or loopback link always resolves to the device scanning it, so a phone cannot open it even when it is on the same network; use a reachable server address explicitly configured for the deployment. In browser mode, Stock is stored only in that browser's IndexedDB, so the QR code contains readable item details instead of a link to the record. A server link to a removed item shows a message and never changes stock.
+
+Label generation rereads the Stock item and material. If either is no longer available, generation reports an error. Printing, downloading and opening a link do not update inventory.
+
 ## Keep offcuts from a cutting plan
 
 1. Open a project with a saved cutting result and select its **Stock** tab.

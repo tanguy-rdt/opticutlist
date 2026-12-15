@@ -35,6 +35,7 @@ Build OptiCutList, an open-source browser application for planning and optimizin
 - Domain: pure TypeScript; no Vue, Pinia, Konva, Dexie or pdf-lib dependencies.
 - Application: use cases and ports that coordinate domain behavior.
 - Infrastructure: adapters for persistence, import/export and PDF.
+- Global Stock labels are read-only application use cases with PDF/QR infrastructure adapters. The UI passes a StockItem ID and label options only; reread the item and its material before generation, and never write inventory or movements. Keep QR output vector-based and choose browser/server behavior from explicit deployment configuration.
 - UI: Vue pages, components, layouts, composables, UI state and presentation helpers in `src/ui/`; no optimization algorithms or direct persistence implementation access.
 - Pinia manages UI state; the configured persistence backend is the business-data source of truth. Browser IndexedDB remains the default; explicit self-hosted builds use the shared server SQLite database.
 - The standalone Docker distribution reuses the existing self-hosted build, runs as non-root, persists SQLite only under `/data` and defaults `OCL_ORIGIN` to `http://localhost:3000` in the image. Keep exact Host/Origin checks; other browser-facing addresses require an explicit matching override. Keep `docker/Dockerfile` runtime package copies aligned with SSR external dependencies. Readiness must verify SQLite access, not only HTTP liveness; preserve origin checks in probes. See `docs/developer-guide/deployment.md#standalone-docker-deployment`.

@@ -9,6 +9,7 @@ import { catalogStockRepositoryKey } from '@/ui/composables/use-catalog-reposito
 import { materialRepositoryKey } from '@/ui/composables/use-material-repository'
 import { materialSchema } from '../../../domain/model/material'
 import { stockItemSchema } from '../../../domain/model/stock-item'
+import { stockItemIdSchema } from '../../../domain/model/ids'
 import { cuttingConfirmationSchema } from '../../../domain/model/cutting-confirmation'
 import type { PersistenceResult, Repository } from '../../../application/persistence/repositories'
 import { validMaterialInput, validStockItemInput } from '../../../domain/model/__tests__/fixtures'
@@ -17,10 +18,10 @@ const wrappers: VueWrapper[] = []
 afterEach(() => { wrappers.forEach(wrapper => { wrapper.unmount() }); wrappers.length = 0; connections.forEach(connection => { connection.close() }); connections.length = 0; vi.restoreAllMocks() })
 const item = stockItemSchema.parse(validStockItemInput)
 const material = materialSchema.parse(validMaterialInput)
-function setup() {
+function setup(routeItem?: unknown) {
   const inventory = { list: vi.fn<Repository<typeof item>['list']>().mockResolvedValue({ ok: true, value: [item] }) }
   const materials = { list: vi.fn<Repository<typeof material>['list']>().mockResolvedValue({ ok: true, value: [material] }) }
-  const wrapper = mount(StockView, { global: { provide: { [catalogStockRepositoryKey]: inventory, [materialRepositoryKey]: materials } } }); wrappers.push(wrapper)
+  const wrapper = mount(StockView, { props: routeItem === undefined ? {} : { stockLink: routeItem }, global: { provide: { [catalogStockRepositoryKey]: inventory, [materialRepositoryKey]: materials } } }); wrappers.push(wrapper)
   return { wrapper, inventory, materials }
 }
 describe('existing stock record presentation', () => {
@@ -61,6 +62,44 @@ describe('existing stock record presentation', () => {
     window.dispatchEvent(new Event('focus')); await flushPromises()
     expect(wrapper.get('[role=alert]').text()).toContain('Could not access local storage'); expect(wrapper.find('table').exists()).toBe(false)
     window.dispatchEvent(new Event('focus')); await flushPromises(); expect(wrapper.find('table').exists()).toBe(true)
+  })
+})
+
+describe('stock item deep links', () => {
+  it('selects a linked item and clears filters that would hide it without writing stock', async () => {
+    const { wrapper, inventory } = setup()
+    await flushPromises()
+    await wrapper.get('#stock-type-filter').setValue('fullPanel')
+    expect(wrapper.find(`tr[data-stock-id="${item.id}"]`).exists()).toBe(false)
+
+    await wrapper.setProps({ stockLink: stockItemIdSchema.parse(item.id) })
+    await flushPromises()
+
+    expect(wrapper.get('#stock-type-filter').element).toHaveProperty('value', '')
+    expect(wrapper.find(`tr[data-stock-id="${item.id}"]`).exists()).toBe(true)
+    expect(wrapper.get(`button[aria-label="Select stock item ${item.id}"]`).attributes('aria-pressed')).toBe('true')
+    expect(inventory.list).toHaveBeenCalledTimes(1)
+    expect(Object.keys(inventory)).toEqual(['list'])
+  })
+
+  it('shows a non-blocking message for invalid IDs without changing stock', async () => {
+    const { wrapper, inventory } = setup('bad id')
+    await flushPromises()
+
+    expect(wrapper.get('[role="status"]').text()).toContain('invalid item ID')
+    expect(wrapper.find(`tr[data-stock-id="${item.id}"]`).exists()).toBe(true)
+    expect(inventory.list).toHaveBeenCalledTimes(1)
+    expect(Object.keys(inventory)).toEqual(['list'])
+  })
+
+  it('shows a non-blocking message when a valid ID no longer exists', async () => {
+    const { wrapper, inventory } = setup('stock-item-that-is-missing')
+    await flushPromises()
+
+    expect(wrapper.get('[role="status"]').text()).toContain('could not be found')
+    expect(wrapper.find(`tr[data-stock-id="${item.id}"]`).exists()).toBe(true)
+    expect(inventory.list).toHaveBeenCalledTimes(1)
+    expect(Object.keys(inventory)).toEqual(['list'])
   })
 })
 

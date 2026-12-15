@@ -5,9 +5,11 @@ import { orderStockItems, type StockOrder } from '@/application/inventory/stock-
 import type { StockItem } from '@/domain/model/stock-item'
 import type { Material } from '@/domain/model/material'
 import type { CuttingConfirmation } from '@/domain/model/cutting-confirmation'
+import { stockItemIdSchema } from '@/domain/model/ids'
 import { useCatalogStockRepository } from '@/ui/composables/use-catalog-repositories'
 import { useMaterialRepository } from '@/ui/composables/use-material-repository'
 import { useStockRepository } from '@/ui/composables/use-stock-repository'
+import { useStockLabelService } from '@/ui/composables/use-stock-label-service'
 import { persistenceErrorMessage } from '@/ui/utils/persistence-error-message'
 import MaterialThumbnail from '@/ui/components/materials/MaterialThumbnail.vue'
 import AppIcon from '@/ui/components/common/AppIcon.vue'
@@ -15,9 +17,13 @@ import AppButton from '@/ui/components/common/AppButton.vue'
 import AppDialog from '@/ui/components/common/AppDialog.vue'
 import StockForm from '@/ui/components/inventory/StockForm.vue'
 import StockDetails from '@/ui/components/inventory/StockDetails.vue'
+import StockLabelDialog from '@/ui/components/inventory/StockLabelDialog.vue'
+
+const props = defineProps<{ stockLink?: unknown }>()
 
 const writer = useStockRepository()
 const repository = writer ?? useCatalogStockRepository()
+const labelService = useStockLabelService()
 const materialRepository = useMaterialRepository()
 const stock = shallowRef<readonly StockItem[]>([])
 const orders = shallowRef<readonly StockOrder[]>([])
@@ -31,6 +37,8 @@ const writeError = ref('')
 const notice = ref('')
 const busy = ref(false)
 const formOpen = ref(false)
+const labelItem = shallowRef<StockItem | null>(null)
+const linkMessage = ref('')
 useDataImportRefresh(refreshOnFocus, () => !loading.value && !busy.value && !formOpen.value)
 const editing = shallowRef<StockItem | null>(null)
 const detailsOpen = ref(false)
@@ -83,6 +91,11 @@ const summaries = computed(() => [
 watch(visible, items => {
   if (!items.some(item => item.id === selectedId.value)) {
     selectedId.value = items[0]?.id ?? ''
+  }
+})
+watch(() => props.stockLink, () => {
+  if (!loading.value) {
+    applyLinkedItem()
   }
 })
 watch(selected, async item => {
@@ -138,6 +151,39 @@ async function load(): Promise<void> {
     }
   }
   loading.value = false
+  applyLinkedItem()
+}
+
+function applyLinkedItem(): void {
+  if (loading.value || error.value) {
+    return
+  }
+  const requested = props.stockLink
+  if (requested === undefined || requested === null) {
+    linkMessage.value = ''
+    return
+  }
+  const parsed = stockItemIdSchema.safeParse(requested)
+  if (!parsed.success) {
+    linkMessage.value = 'This Stock link has an invalid item ID.'
+    return
+  }
+  const item = stock.value.find(stockItem => stockItem.id === parsed.data)
+  if (!item) {
+    linkMessage.value = 'The Stock item in this link could not be found.'
+    return
+  }
+
+  linkMessage.value = ''
+  materialFilter.value = ''
+  search.value = ''
+  kindFilter.value = ''
+  grainFilter.value = ''
+  selectedId.value = item.id
+  void nextTick(() => {
+    const row = Array.from(document.querySelectorAll<HTMLElement>('[data-stock-id]')).find(element => element.dataset.stockId === item.id)
+    row?.scrollIntoView({ block: 'nearest' })
+  })
 }
 
 const filtered = computed(() => Boolean(search.value.trim() || kindFilter.value || grainFilter.value))
@@ -345,6 +391,13 @@ onMounted(() => {
       {{ writeError }}
     </p>
     <p
+      v-if="linkMessage"
+      role="status"
+      class="rounded-lg bg-subtle p-3 text-sm text-ink"
+    >
+      {{ linkMessage }}
+    </p>
+    <p
       v-if="loading"
       role="status"
       class="panel p-5 text-sm text-muted"
@@ -434,7 +487,9 @@ onMounted(() => {
             :aria-pressed="materialFilter === group.id"
             @click="materialFilter = group.id"
           >
-            <MaterialThumbnail :preset-id="group.material?.libraryPresetId" /><span class="min-w-0 flex-1"><span class="block truncate text-sm font-medium">{{ group.name }}</span><span class="text-xs text-muted">{{ group.items.reduce((sum, item) => sum + item.quantity, 0) }} owned · {{ group.items.length }} references</span></span>
+            <MaterialThumbnail :preset-id="group.material?.libraryPresetId" /><span class="min-w-0 flex-1"><span class="block truncate text-sm font-medium">{{ group.name }}</span><span class="text-xs text-muted">{{
+              group.items.reduce((sum, item) => sum + item.quantity, 0)
+            }} owned · {{ group.items.length }} references</span></span>
           </button>
         </nav>
         <div class="min-w-0 space-y-4">
@@ -512,7 +567,9 @@ onMounted(() => {
                 <h2 class="text-sm font-semibold">
                   {{ group.name }}
                 </h2><p class="mt-1 text-xs text-muted">
-                  {{ group.items.length }} references · {{ group.items.reduce((sum, item) => sum + item.quantity, 0) }} owned
+                  {{ group.items.length }} references · {{
+                    group.items.reduce((sum, item) => sum + item.quantity, 0)
+                  }} owned
                 </p>
               </div>
             </header>
@@ -626,6 +683,18 @@ onMounted(() => {
                     </td><td class="w-px whitespace-nowrap px-3 py-3">
                       <div class="flex items-center justify-end gap-1">
                         <AppButton
+                          v-if="labelService"
+                          variant="ghost"
+                          size="small"
+                          icon-only
+                          :label="`Print label for stock item ${item.id}`"
+                          title="Print label"
+                          :disabled="loading || Boolean(error)"
+                          @click.stop="selectedId = item.id; labelItem = item"
+                        >
+                          <AppIcon name="printer" />
+                        </AppButton>
+                        <AppButton
                           variant="ghost"
                           size="small"
                           icon-only
@@ -715,5 +784,10 @@ onMounted(() => {
         {{ writeError }}
       </p>
     </AppDialog>
+    <StockLabelDialog
+      v-if="labelItem && labelService"
+      :item="labelItem"
+      @close="labelItem = null"
+    />
   </section>
 </template>

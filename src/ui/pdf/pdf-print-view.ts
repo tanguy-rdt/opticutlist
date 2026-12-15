@@ -3,8 +3,13 @@ export interface PdfPrintView {
   close(): void
 }
 
+export interface PdfPrintViewOptions {
+  readonly title?: string
+  readonly frameTitle?: string
+}
+
 /** Open synchronously from a user gesture. The viewer owns its Blob URL until it closes. */
-export function openPdfPrintView(): PdfPrintView {
+export function openPdfPrintView(options: PdfPrintViewOptions = {}): PdfPrintView {
   const viewer = window.open('', '_blank')
   if (!viewer) {
     throw new Error('Allow popups for OptiCutList, then try Print again.')
@@ -47,10 +52,10 @@ export function openPdfPrintView(): PdfPrintView {
         viewer.addEventListener('pagehide', releaseUrl, { once: true })
         try {
           const frame = viewer.document.createElement('iframe')
-          frame.title = 'Cutting plan PDF — use the PDF viewer Print control'
+          frame.title = options.frameTitle ?? 'Cutting plan PDF — use the PDF viewer Print control'
           frame.src = url
           frame.style.cssText = 'display:block;width:100%;height:100dvh;border:0'
-          viewer.document.title = 'Print cutting plans'
+          viewer.document.title = options.title ?? 'Print cutting plans'
           viewer.document.body.style.margin = '0'
           viewer.document.body.replaceChildren(frame)
         } catch (cause) {

@@ -21,7 +21,7 @@ export function createAppRouter(history: RouterHistory = createWebHashHistory())
       { path: '/materials', redirect: '/projects' },
       { path: '/parts', redirect: '/projects' },
       { path: '/catalog', alias: '/suppliers', name: 'suppliers', component: SuppliersView },
-      { path: '/stock', name: 'stock', component: StockView },
+      { path: '/stock', name: 'stock', component: StockView, props: route => ({ stockLink: route.query.item }) },
       { path: '/projects', name: 'projects', component: ProjectsView },
       { path: '/import', name: 'project-import', component: ProjectImport },
       {

@@ -8,6 +8,7 @@ export function createConfiguredStorage(mode = 'browser') {
   if (mode === 'server') {
     const services = createHttpStorageServices()
     return {
+      mode: 'server' as const,
       services,
       pricing: { supplierProducts: services.catalog.supplierProducts, stockItems: services.stock },
       stockRead: services.stock,
@@ -19,6 +20,7 @@ export function createConfiguredStorage(mode = 'browser') {
   }
   const persistence = createLocalPersistence()
   return {
+    mode: 'browser' as const,
     services: createStorageServices(persistence, projectJson),
     pricing: persistence,
     stockRead: persistence.stockItems,
