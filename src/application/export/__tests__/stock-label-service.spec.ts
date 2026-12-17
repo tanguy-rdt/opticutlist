@@ -48,6 +48,7 @@ describe('stock label service', () => {
     expect(dependencies.pdfGenerate).toHaveBeenCalledWith({
       widthMm: 40,
       heightMm: 30,
+      allowLowErrorCorrection: true,
       labels: [{
         copies: 4,
         qrContent: `https://stock.example.test/opticutlist/#/stock?item=${encodeURIComponent(linkedItem.id)}`,
@@ -61,20 +62,15 @@ describe('stock label service', () => {
     expect(dependencies.materialGet).toHaveBeenCalledExactlyOnceWith(linkedItem.materialId)
   })
 
-  it('uses the unchanged browser QR detail format while formatting printed dimensions separately', async () => {
+  it('encodes only the StockItem ID in browser mode while formatting printed dimensions separately', async () => {
     const dependencies = setup('browser')
 
     const result = await dependencies.service.generate(settings)
     const request = dependencies.pdfGenerate.mock.calls[0]?.[0]
 
     expect(result).toMatchObject({ ok: true, qr: { kind: 'browser', loopback: false } })
-    expect(request?.labels[0]?.qrContent).toBe([
-      `Material: ${material.name}`,
-      'Dimensions: 800 × 400.5 × 18 mm',
-      'Type: Offcut',
-      'Grain: Length',
-      `StockItem ID: ${item.id}`,
-    ].join('\n'))
+    expect(request?.allowLowErrorCorrection).toBe(false)
+    expect(request?.labels[0]?.qrContent).toBe(item.id)
     expect(request?.labels[0]?.dimensions).toBe('800×400.5×18 mm')
     expect(request?.labels[0]?.grainLabel).toBe('Grain: Length')
   })

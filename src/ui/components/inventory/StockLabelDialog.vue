@@ -527,7 +527,7 @@ onBeforeUnmount(() => {
           class="text-sm text-muted"
           role="note"
         >
-          Browser mode stores Stock only in this browser. The QR code contains item details and cannot open the Stock record on another device.
+          Browser mode stores Stock only in this browser. The QR code contains only the StockItem ID and cannot open the Stock record on another device.
         </p>
         <p class="rounded-lg bg-subtle p-3 text-sm text-ink">
           Print at <strong>100% / Actual size</strong>, with the same {{ sizeLabel }} paper size selected in the printer driver. Do not use Fit or Scale to page.

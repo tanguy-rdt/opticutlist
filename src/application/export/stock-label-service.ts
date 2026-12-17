@@ -60,6 +60,7 @@ export interface StockLabelPdfItem {
 export interface StockLabelPdfDocument {
   readonly widthMm: number
   readonly heightMm: number
+  readonly allowLowErrorCorrection: boolean
   readonly labels: readonly StockLabelPdfItem[]
 }
 
@@ -131,15 +132,11 @@ export function isLoopbackOrigin(origin: string): boolean {
   }
 }
 
-function dimensionsText(item: StockItem): string {
-  return `${String(item.lengthMm)} × ${String(item.widthMm)} × ${String(item.thicknessMm)} mm`
-}
-
 function labelDimensionsText(item: StockItem): string {
   return `${String(item.lengthMm)}×${String(item.widthMm)}×${String(item.thicknessMm)} mm`
 }
 
-function qrContentFor(item: StockItem, material: Material, mode: 'browser' | 'server', location: StockLabelLocation): string {
+function qrContentFor(item: StockItem, mode: 'browser' | 'server', location: StockLabelLocation): string {
   if (mode === 'server') {
     const origin = new URL(location.origin).origin
     const basePath = new URL(location.basePath, origin).pathname
@@ -147,16 +144,7 @@ function qrContentFor(item: StockItem, material: Material, mode: 'browser' | 'se
     return `${origin}${routeBase}#/stock?item=${encodeURIComponent(item.id)}`
   }
 
-  const details = [
-    `Material: ${material.name}`,
-    `Dimensions: ${dimensionsText(item)}`,
-    `Type: ${item.kind === 'offcut' ? 'Offcut' : 'Full panel'}`,
-  ]
-  if (item.grainDirection !== 'none') {
-    details.push(`Grain: ${item.grainDirection === 'length' ? 'Length' : 'Width'}`)
-  }
-  details.push(`StockItem ID: ${item.id}`)
-  return details.join('\n')
+  return item.id
 }
 
 function grainLabel(item: StockItem): string | undefined {
@@ -260,7 +248,7 @@ export function createStockLabelService(dependencies: StockLabelServiceDependenc
           const labelGrain = grainLabel(item)
           documentLabels.push({
             copies: requestItem.copies,
-            qrContent: qrContentFor(item, material, dependencies.mode, dependencies.location()),
+            qrContent: qrContentFor(item, dependencies.mode, dependencies.location()),
             materialName: material.name,
             dimensions: labelDimensionsText(item),
             kind: item.kind,
@@ -275,6 +263,7 @@ export function createStockLabelService(dependencies: StockLabelServiceDependenc
           const result = await dependencies.pdf.generate({
             widthMm: parsedSettings.data.widthMm,
             heightMm: parsedSettings.data.heightMm,
+            allowLowErrorCorrection: dependencies.mode === 'server',
             labels: documentLabels,
           }, signal)
           if (isCancelled(signal)) {
