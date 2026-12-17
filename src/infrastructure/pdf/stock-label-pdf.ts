@@ -7,11 +7,9 @@ const DOT_POINTS = 72 / 203
 const PRINTABLE_WIDTH_LIMIT_MM = 48
 const QUIET_ZONE_MODULES = 4
 const MINIMUM_MODULE_DOTS = 3
-const OUTER_MARGIN_MM = 1.25
-const VERTICAL_MARGIN_MM = 1.5
-const QR_TEXT_GAP_MM = 0.4
-const MINIMUM_TEXT_WIDTH_MM = 9
-const DIMENSION_GAP_MM = 0.7
+const RIGHT_EDGE_MARGIN_MM = 0.5
+const REFERENCE_DIMENSIONS = '2500×1250×19 mm'
+const NAME_LINE_LIMIT = 3
 
 export interface StockLabelQrMatrix {
   readonly size: number
@@ -42,17 +40,21 @@ export interface StockLabelPdfLayout {
   readonly textRows: readonly StockLabelTextRow[]
   readonly dimensionRow: StockLabelTextRow
   readonly textTopPt: number
+  readonly fontSize: number
 }
+
+export type StockLabelPdfGeometry = Omit<StockLabelPdfLayout, 'textRows' | 'dimensionRow' | 'textTopPt'>
 
 export type StockLabelTextMeasure = (text: string, size: number, bold: boolean) => number
 
-export async function encodeStockLabelQr(content: string): Promise<StockLabelQrMatrix> {
+export async function encodeStockLabelQr(content: string, version?: number): Promise<StockLabelQrMatrix> {
   const { correction, generate, mode } = await import('lean-qr')
   const hasNonAscii = Array.from(content).some(character => character.charCodeAt(0) > 127)
   const data = hasNonAscii ? mode.utf8(content) : content
   return generate(data, {
     minCorrectionLevel: correction.M,
     maxCorrectionLevel: correction.M,
+    ...(version === undefined ? {} : { minVersion: version, maxVersion: version }),
   })
 }
 
@@ -107,7 +109,7 @@ function wrapName(name: string, width: number, size: number, measure: StockLabel
     }
     lines.push(current)
     current = token
-    if (lines.length === 2) {
+    if (lines.length === NAME_LINE_LIMIT) {
       truncated = true
       break
     }
@@ -116,12 +118,12 @@ function wrapName(name: string, width: number, size: number, measure: StockLabel
   if (!truncated && current) {
     lines.push(current)
   }
-  if (lines.length > 2) {
-    lines.length = 2
+  if (lines.length > NAME_LINE_LIMIT) {
+    lines.length = NAME_LINE_LIMIT
     truncated = true
   }
   if (truncated) {
-    const last = lines.length - 1
+    const last = Math.min(lines.length, NAME_LINE_LIMIT) - 1
     const finalLine = ellipsize(lines[last] ?? '', width, size, measure)
     if (last < 0 || measure(finalLine, size, true) > width) {
       return null
@@ -167,53 +169,84 @@ function floorToDot(value: number): number {
   return Math.floor(value / DOT_POINTS) * DOT_POINTS
 }
 
-function makeTextRows(
-  label: StockLabelPdfItem,
-  width: number,
-  dimensionRow: StockLabelTextRow,
-  availableHeight: number,
+export function planStockLabelGeometry(
+  document: Pick<StockLabelPdfDocument, 'widthMm' | 'heightMm'>,
+  matrixSize: number,
   measure: StockLabelTextMeasure,
-): StockLabelTextRow[] | null {
-  for (const nameSize of [9, 8.5, 8, 7.5, 7, 6.5]) {
-    const nameLines = wrapName(label.materialName, width, nameSize, measure)
-    if (!nameLines) {
-      continue
-    }
-    for (const detailSize of [7, 6.5, 6]) {
-      const type = wrapWords(label.kind === 'offcut' ? 'Offcut' : 'Full panel', width, detailSize, false, measure)
-      const grain = label.grainLabel ? wrapWords(label.grainLabel, width, detailSize, false, measure) : []
-      if (!type || !grain) {
-        continue
-      }
-      const rows: StockLabelTextRow[] = []
-      nameLines.forEach(text => rows.push({
-        text,
-        size: nameSize,
-        bold: true,
-        leading: nameSize * 1.2,
-        gapBefore: 0,
-      }))
-      rows.push(dimensionRow)
-      type.forEach((text, index) => rows.push({
-        text,
-        size: detailSize,
-        bold: false,
-        leading: detailSize * 1.2,
-        gapBefore: index === 0 ? 2 : 0,
-      }))
-      grain.forEach((text, index) => rows.push({
-        text,
-        size: detailSize,
-        bold: false,
-        leading: detailSize * 1.2,
-        gapBefore: index === 0 ? 1 : 0,
-      }))
-      if (rowsHeight(rows) <= availableHeight) {
-        return rows
-      }
-    }
+): StockLabelPdfGeometry | null {
+  const widthUm = toPositiveUm(document.widthMm)
+  const heightUm = toPositiveUm(document.heightMm)
+  const widthPt = toMm(widthUm) * POINTS_PER_MM
+  const heightPt = toMm(heightUm) * POINTS_PER_MM
+  const printableWidthMm = toMm(Math.min(widthUm, PRINTABLE_WIDTH_LIMIT_MM * 1000))
+  const printableWidthPt = printableWidthMm * POINTS_PER_MM
+  const printableLeftPt = (widthPt - printableWidthPt) / 2
+  const contentRightPt = printableLeftPt + printableWidthPt - RIGHT_EDGE_MARGIN_MM * POINTS_PER_MM
+  const qrLeftPt = ceilToDot(printableLeftPt)
+  const fontSize = widthUm < 50_000 ? 6.5 : 7.5
+  const textWidthPt = measure(REFERENCE_DIMENSIONS, fontSize, false)
+  const availableQrWidthPt = contentRightPt - qrLeftPt - textWidthPt
+  const sideModules = matrixSize + QUIET_ZONE_MODULES * 2
+  const moduleDots = Math.floor(Math.min(availableQrWidthPt, heightPt) / (sideModules * DOT_POINTS))
+  if (moduleDots < MINIMUM_MODULE_DOTS || textWidthPt <= 0) {
+    return null
   }
-  return null
+  const moduleSizePt = moduleDots * DOT_POINTS
+  const qrOuterSizePt = sideModules * moduleSizePt
+  return {
+    widthPt,
+    heightPt,
+    printableWidthMm,
+    printableLeftPt,
+    moduleDots,
+    moduleSizePt,
+    quietZoneModules: QUIET_ZONE_MODULES,
+    qrOuterSizePt,
+    qrLeftPt,
+    qrBottomPt: floorToDot((heightPt - qrOuterSizePt) / 2),
+    textXPt: qrLeftPt + qrOuterSizePt,
+    textWidthPt,
+    fontSize,
+  }
+}
+
+export function planStockLabelText(
+  geometry: StockLabelPdfGeometry,
+  label: StockLabelPdfItem,
+  measure: StockLabelTextMeasure,
+): Pick<StockLabelPdfLayout, 'textRows' | 'dimensionRow' | 'textTopPt'> | null {
+  const { fontSize, textWidthPt } = geometry
+  if (measure(label.dimensions, fontSize, false) > textWidthPt) {
+    return null
+  }
+  const nameLines = wrapName(label.materialName, textWidthPt, fontSize, measure)
+  const typeLines = wrapWords(label.kind === 'offcut' ? 'Offcut' : 'Full panel', textWidthPt, fontSize, false, measure)
+  const grainLines = label.grainLabel ? wrapWords(label.grainLabel, textWidthPt, fontSize, false, measure) : []
+  if (!nameLines || !typeLines || !grainLines) {
+    return null
+  }
+  const makeRow = (text: string, bold: boolean, gapBefore = 0): StockLabelTextRow => ({
+    text,
+    size: fontSize,
+    bold,
+    leading: fontSize * 1.2,
+    gapBefore,
+  })
+  const dimensionRow = makeRow(label.dimensions, false, POINTS_PER_MM * 0.25)
+  const rows: StockLabelTextRow[] = [
+    ...nameLines.map((text, index) => makeRow(text, true, index === 0 ? 0 : 0)),
+    dimensionRow,
+    ...typeLines.map((text, index) => makeRow(text, false, index === 0 ? POINTS_PER_MM * 0.25 : 0)),
+    ...grainLines.map((text, index) => makeRow(text, false, index === 0 ? POINTS_PER_MM * 0.25 : 0)),
+  ]
+  if (rowsHeight(rows) > geometry.heightPt) {
+    return null
+  }
+  return {
+    textRows: rows,
+    dimensionRow,
+    textTopPt: (geometry.heightPt + rowsHeight(rows)) / 2,
+  }
 }
 
 export function planStockLabelLayout(
@@ -222,67 +255,9 @@ export function planStockLabelLayout(
   matrixSize: number,
   measure: StockLabelTextMeasure,
 ): StockLabelPdfLayout | null {
-  const widthPt = toPositiveUm(document.widthMm) / 1000 * POINTS_PER_MM
-  const heightPt = toPositiveUm(document.heightMm) / 1000 * POINTS_PER_MM
-  const printableWidthMm = Math.min(document.widthMm, PRINTABLE_WIDTH_LIMIT_MM)
-  const printableWidthPt = toMm(toPositiveUm(printableWidthMm)) * POINTS_PER_MM
-  const printableLeftPt = (widthPt - printableWidthPt) / 2
-  const marginPt = OUTER_MARGIN_MM * POINTS_PER_MM
-  const verticalMarginPt = VERTICAL_MARGIN_MM * POINTS_PER_MM
-  const availableHeightPt = heightPt - verticalMarginPt * 2
-  const gapPt = QR_TEXT_GAP_MM * POINTS_PER_MM
-  const contentRightPt = printableLeftPt + printableWidthPt - marginPt
-  const qrLeftPt = ceilToDot(printableLeftPt + marginPt)
-  const qrAvailableWidthPt = contentRightPt - qrLeftPt - gapPt - MINIMUM_TEXT_WIDTH_MM * POINTS_PER_MM
-  const sideModules = matrixSize + QUIET_ZONE_MODULES * 2
-
-  for (let dimensionSize = 9; dimensionSize >= 5.5; dimensionSize -= 0.5) {
-    const dimensionRow: StockLabelTextRow = {
-      text: label.dimensions,
-      size: dimensionSize,
-      bold: false,
-      leading: dimensionSize * 1.2,
-      gapBefore: DIMENSION_GAP_MM * POINTS_PER_MM,
-    }
-    const maximumDots = Math.floor(Math.min(availableHeightPt, qrAvailableWidthPt) / (sideModules * DOT_POINTS))
-
-    for (let moduleDots = maximumDots; moduleDots >= MINIMUM_MODULE_DOTS; moduleDots--) {
-      const moduleSizePt = moduleDots * DOT_POINTS
-      const qrOuterSizePt = sideModules * moduleSizePt
-      const textXPt = qrLeftPt + qrOuterSizePt + gapPt
-      const textWidthPt = contentRightPt - textXPt
-      if (
-        textWidthPt < MINIMUM_TEXT_WIDTH_MM * POINTS_PER_MM
-        || measure(label.dimensions, dimensionSize, false) > textWidthPt
-      ) {
-        continue
-      }
-      const textRows = makeTextRows(label, textWidthPt, dimensionRow, availableHeightPt, measure)
-      if (!textRows) {
-        continue
-      }
-      const textTopPt = (heightPt + rowsHeight(textRows)) / 2
-      const qrBottomPt = floorToDot((heightPt - qrOuterSizePt) / 2)
-      return {
-        widthPt,
-        heightPt,
-        printableWidthMm,
-        printableLeftPt,
-        moduleDots,
-        moduleSizePt,
-        quietZoneModules: QUIET_ZONE_MODULES,
-        qrOuterSizePt,
-        qrLeftPt,
-        qrBottomPt,
-        textXPt,
-        textWidthPt,
-        textRows,
-        dimensionRow,
-        textTopPt,
-      }
-    }
-  }
-  return null
+  const geometry = planStockLabelGeometry(document, matrixSize, measure)
+  const text = geometry ? planStockLabelText(geometry, label, measure) : null
+  return geometry && text ? { ...geometry, ...text } : null
 }
 
 class UnsupportedPdfCharactersError extends Error {}
@@ -369,6 +344,16 @@ interface LabelPlan {
   readonly layout: StockLabelPdfLayout
 }
 
+interface LabelCandidate {
+  readonly index: number
+  readonly label: StockLabelPdfItem
+  readonly matrix: StockLabelQrMatrix
+}
+
+function qrVersion(matrix: StockLabelQrMatrix): number {
+  return (matrix.size - 17) / 4 + 1
+}
+
 export async function generateStockLabelPdf(
   document: StockLabelPdfDocument,
   signal?: AbortSignal,
@@ -377,8 +362,15 @@ export async function generateStockLabelPdf(
   const pdf = await PDFDocument.create()
   const regular = await pdf.embedFont(StandardFonts.Helvetica)
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold)
-  const plans: LabelPlan[] = []
+  const candidates: LabelCandidate[] = []
   const issues: { index: number; kind: StockLabelPdfItemError }[] = []
+  const issueIndexes = new Set<number>()
+  const addIssue = (index: number, kind: StockLabelPdfItemError): void => {
+    if (!issueIndexes.has(index)) {
+      issueIndexes.add(index)
+      issues.push({ index, kind })
+    }
+  }
 
   for (let index = 0; index < document.labels.length; index++) {
     checkCancelled(signal)
@@ -391,7 +383,7 @@ export async function generateStockLabelPdf(
       matrix = await encodeStockLabelQr(label.qrContent)
     } catch (cause) {
       if (isQrCapacityError(cause)) {
-        issues.push({ index, kind: 'labelTooSmall' })
+        addIssue(index, 'labelTooSmall')
         continue
       }
       throw cause
@@ -406,20 +398,84 @@ export async function generateStockLabelPdf(
       }
     } catch (cause) {
       if (cause instanceof UnsupportedPdfCharactersError) {
-        issues.push({ index, kind: 'unsupportedCharacters' })
+        addIssue(index, 'unsupportedCharacters')
+      } else {
+        throw cause
+      }
+    }
+    candidates.push({ index, label, matrix })
+  }
+
+  const measure = measureWithFonts(regular, bold)
+  const largestMatrixSize = Math.max(0, ...candidates.map(candidate => candidate.matrix.size))
+  const sharedGeometry = largestMatrixSize
+    ? planStockLabelGeometry(document, largestMatrixSize, measure)
+    : null
+
+  if (!sharedGeometry) {
+    for (const candidate of candidates) {
+      if (issueIndexes.has(candidate.index)) {
+        continue
+      }
+      const individualGeometry = planStockLabelGeometry(document, candidate.matrix.size, measure)
+      const text = individualGeometry ? planStockLabelText(individualGeometry, candidate.label, measure) : null
+      if (!individualGeometry || !text) {
+        addIssue(candidate.index, 'labelTooSmall')
+      }
+    }
+  } else {
+    for (const candidate of candidates) {
+      if (issueIndexes.has(candidate.index)) {
+        continue
+      }
+      if (!planStockLabelText(sharedGeometry, candidate.label, measure)) {
+        addIssue(candidate.index, 'labelTooSmall')
+      }
+    }
+  }
+  if (!sharedGeometry) {
+    document.labels.forEach((_, index) => {
+      addIssue(index, 'labelTooSmall')
+    })
+  }
+  if (issues.length) {
+    issues.sort((left, right) => left.index - right.index)
+    return { ok: false, error: { kind: 'labelIssues', issues } }
+  }
+
+  if (!sharedGeometry) {
+    return { ok: false, error: { kind: 'labelIssues', issues: [] } }
+  }
+  const commonVersion = Math.max(...candidates.map(candidate => qrVersion(candidate.matrix)))
+  const plans: LabelPlan[] = []
+  for (const candidate of candidates) {
+    checkCancelled(signal)
+    let matrix: StockLabelQrMatrix
+    try {
+      matrix = await encodeStockLabelQr(candidate.label.qrContent, commonVersion)
+    } catch (cause) {
+      if (isQrCapacityError(cause)) {
+        addIssue(candidate.index, 'labelTooSmall')
         continue
       }
       throw cause
     }
-    const layout = planStockLabelLayout(document, label, matrix.size, measureWithFonts(regular, bold))
-    if (!layout) {
-      issues.push({ index, kind: 'labelTooSmall' })
+    checkCancelled(signal)
+    const text = planStockLabelText(sharedGeometry, candidate.label, measure)
+    if (!text) {
+      addIssue(candidate.index, 'labelTooSmall')
       continue
     }
-    plans.push({ index, label, matrix, layout })
+    plans.push({
+      index: candidate.index,
+      label: candidate.label,
+      matrix,
+      layout: { ...sharedGeometry, ...text },
+    })
   }
 
   if (issues.length) {
+    issues.sort((left, right) => left.index - right.index)
     return { ok: false, error: { kind: 'labelIssues', issues } }
   }
 

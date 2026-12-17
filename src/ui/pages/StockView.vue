@@ -401,12 +401,12 @@ onMounted(() => {
           <button
             type="button"
             role="menuitem"
-            class="action-menu-item"
+            class="action-menu-item gap-2"
             :disabled="!labelService || loading || Boolean(error) || !stock.length"
             aria-describedby="stock-print-labels-help"
             @click="close(true); labelsOpen = true"
           >
-            Print labels
+            <AppIcon name="printer" />Print labels
           </button>
         </AppActionMenu>
       </div>
