@@ -21,10 +21,10 @@ const wrappers: VueWrapper[] = []
 afterEach(() => { wrappers.forEach(wrapper => { wrapper.unmount() }); wrappers.length = 0; connections.forEach(connection => { connection.close() }); connections.length = 0; vi.restoreAllMocks() })
 const item = stockItemSchema.parse(validStockItemInput)
 const material = materialSchema.parse(validMaterialInput)
-function setup(routeItem?: unknown, labelService?: StockLabelService) {
+function setup(routeItem?: unknown, labelService?: StockLabelService, attachTo = false) {
   const inventory = { list: vi.fn<Repository<typeof item>['list']>().mockResolvedValue({ ok: true, value: [item] }) }
   const materials = { list: vi.fn<Repository<typeof material>['list']>().mockResolvedValue({ ok: true, value: [material] }) }
-  const wrapper = mount(StockView, { props: routeItem === undefined ? {} : { stockLink: routeItem }, global: { plugins: [createPinia()], provide: { [catalogStockRepositoryKey]: inventory, [materialRepositoryKey]: materials, ...(labelService ? { [stockLabelServiceKey]: labelService } : {}) } } }); wrappers.push(wrapper)
+  const wrapper = mount(StockView, { props: routeItem === undefined ? {} : { stockLink: routeItem }, global: { plugins: [createPinia()], provide: { [catalogStockRepositoryKey]: inventory, [materialRepositoryKey]: materials, ...(labelService ? { [stockLabelServiceKey]: labelService } : {}) } }, ...(attachTo ? { attachTo: document.body } : {}) }); wrappers.push(wrapper)
   return { wrapper, inventory, materials }
 }
 describe('existing stock record presentation', () => {
@@ -360,30 +360,84 @@ describe('stock label entry point', () => {
     return { service: { generate }, generate }
   }
 
-  it('uses a single header batch action and leaves row actions and stock data unchanged', async () => {
+  it('opens the header menu action, restores focus on close and leaves stock data unchanged', async () => {
     const labels = labelService()
-    const { wrapper, inventory } = setup(undefined, labels.service)
+    const { wrapper, inventory } = setup(undefined, labels.service, true)
     await flushPromises()
 
-    expect(wrapper.findAll('button').filter(button => button.text() === 'Print labels')).toHaveLength(1)
+    const headerButtons = wrapper.get('header').findAll('button')
+    expect(headerButtons[0]?.text()).toContain('Add to stock')
+    expect(headerButtons[1]?.attributes('aria-label')).toBe('More stock actions')
+    expect(headerButtons[1]?.attributes('aria-expanded')).toBe('false')
     expect(wrapper.get('table').findAll('button').map(button => button.attributes('title'))).not.toContain('Print label')
-    await wrapper.findAll('button').find(button => button.text() === 'Print labels')?.trigger('click')
+    expect(wrapper.findAll('button').filter(button => button.text() === 'Print labels')).toHaveLength(0)
+    expect(headerButtons[1]?.classes()).toContain('button-icon')
+    expect(headerButtons[1]?.element.querySelector('circle')?.getAttribute('cy')).toBe('5')
+
+    headerButtons[1]?.element.focus()
+    await headerButtons[1]?.trigger('keydown', { key: 'ArrowDown' })
+    await flushPromises()
+    expect(wrapper.get('[role="menu"]').classes()).toContain('right-0')
+    const printAction = button(wrapper, 'Print labels')
+    expect(document.activeElement).toBe(printAction.element)
+    await printAction.trigger('click')
     expect(wrapper.text()).toContain('Print stock labels')
+    await button(wrapper, 'Cancel').trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(headerButtons[1]?.element)
     expect(Object.keys(inventory)).toEqual(['list'])
     expect(labels.generate).not.toHaveBeenCalled()
   })
 
-  it('disables the header batch action accessibly when there is no stock', async () => {
-    const { wrapper, inventory } = setup(undefined, labelService().service)
+  it('keeps the menu available and disables Print labels accessibly when there is no stock', async () => {
+    const { wrapper, inventory } = setup(undefined, labelService().service, true)
     await flushPromises()
-    inventory.list.mockResolvedValue({ ok: true, value: [] })
+    const list = vi.spyOn(inventory, 'list').mockResolvedValue({ ok: true, value: [] })
     window.dispatchEvent(new Event('focus'))
     await flushPromises()
 
-    const action = wrapper.findAll('button').find(button => button.text() === 'Print labels')
-    expect(action?.attributes('disabled')).toBeDefined()
+    const trigger = button(wrapper, 'More stock actions')
+    expect(trigger.attributes('disabled')).toBeUndefined()
+    await trigger.trigger('click')
+    const action = button(wrapper, 'Print labels')
+    expect(action.attributes('disabled')).toBeDefined()
+    expect(action.attributes('aria-describedby')).toBe('stock-print-labels-help')
     expect(wrapper.get('#stock-print-labels-help').text()).toContain('Add stock items to enable label printing.')
     expect(wrapper.text()).toContain('No physical stock items yet')
+    trigger.element.focus()
+    await trigger.trigger('keydown', { key: 'ArrowDown' })
+    await flushPromises()
+    await trigger.trigger('keydown', { key: 'Escape' })
+    expect(wrapper.find('[role="menu"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(trigger.element)
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(Object.keys(inventory)).toEqual(['list'])
+  })
+
+  it('dismisses the stock actions menu on outside pointer input and Escape restores trigger focus', async () => {
+    const { wrapper } = setup(undefined, labelService().service, true)
+    await flushPromises()
+    const trigger = button(wrapper, 'More stock actions')
+    trigger.element.focus()
+    await trigger.trigger('click')
+    expect(wrapper.find('[role="menu"]').exists()).toBe(true)
+    await button(wrapper, 'Print labels').trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(wrapper.find('[role="menu"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(trigger.element)
+
+    await trigger.trigger('click')
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    await flushPromises()
+    expect(wrapper.find('[role="menu"]').exists()).toBe(false)
+
+    trigger.element.focus()
+    await trigger.trigger('keydown', { key: 'ArrowDown' })
+    await flushPromises()
+    wrapper.get<HTMLInputElement>('#stock-search').element.focus()
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('#stock-search').element)
+    expect(wrapper.find('[role="menu"]').exists()).toBe(false)
   })
 })
 

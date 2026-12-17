@@ -9,7 +9,7 @@ const QUIET_ZONE_MODULES = 4
 const MINIMUM_MODULE_DOTS = 3
 const OUTER_MARGIN_MM = 1.25
 const VERTICAL_MARGIN_MM = 1.5
-const QR_TEXT_GAP_MM = 1
+const QR_TEXT_GAP_MM = 0.4
 const MINIMUM_TEXT_WIDTH_MM = 9
 const DIMENSION_GAP_MM = 0.7
 
@@ -39,9 +39,9 @@ export interface StockLabelPdfLayout {
   readonly qrBottomPt: number
   readonly textXPt: number
   readonly textWidthPt: number
-  readonly nameAndDetailRows: readonly StockLabelTextRow[]
+  readonly textRows: readonly StockLabelTextRow[]
   readonly dimensionRow: StockLabelTextRow
-  readonly dimensionXPt: number
+  readonly textTopPt: number
 }
 
 export type StockLabelTextMeasure = (text: string, size: number, bold: boolean) => number
@@ -167,8 +167,14 @@ function floorToDot(value: number): number {
   return Math.floor(value / DOT_POINTS) * DOT_POINTS
 }
 
-function makeTextRows(label: StockLabelPdfItem, width: number, measure: StockLabelTextMeasure): StockLabelTextRow[] | null {
-  for (const nameSize of [10, 9.5, 9, 8.5, 8, 7.5, 7]) {
+function makeTextRows(
+  label: StockLabelPdfItem,
+  width: number,
+  dimensionRow: StockLabelTextRow,
+  availableHeight: number,
+  measure: StockLabelTextMeasure,
+): StockLabelTextRow[] | null {
+  for (const nameSize of [9, 8.5, 8, 7.5, 7, 6.5]) {
     const nameLines = wrapName(label.materialName, width, nameSize, measure)
     if (!nameLines) {
       continue
@@ -187,6 +193,7 @@ function makeTextRows(label: StockLabelPdfItem, width: number, measure: StockLab
         leading: nameSize * 1.2,
         gapBefore: 0,
       }))
+      rows.push(dimensionRow)
       type.forEach((text, index) => rows.push({
         text,
         size: detailSize,
@@ -201,7 +208,9 @@ function makeTextRows(label: StockLabelPdfItem, width: number, measure: StockLab
         leading: detailSize * 1.2,
         gapBefore: index === 0 ? 1 : 0,
       }))
-      return rows
+      if (rowsHeight(rows) <= availableHeight) {
+        return rows
+      }
     }
   }
   return null
@@ -220,42 +229,40 @@ export function planStockLabelLayout(
   const printableLeftPt = (widthPt - printableWidthPt) / 2
   const marginPt = OUTER_MARGIN_MM * POINTS_PER_MM
   const verticalMarginPt = VERTICAL_MARGIN_MM * POINTS_PER_MM
+  const availableHeightPt = heightPt - verticalMarginPt * 2
   const gapPt = QR_TEXT_GAP_MM * POINTS_PER_MM
-  const dimensionGapPt = DIMENSION_GAP_MM * POINTS_PER_MM
-  const dimensionWidthPt = printableWidthPt - marginPt * 2
+  const contentRightPt = printableLeftPt + printableWidthPt - marginPt
+  const qrLeftPt = ceilToDot(printableLeftPt + marginPt)
+  const qrAvailableWidthPt = contentRightPt - qrLeftPt - gapPt - MINIMUM_TEXT_WIDTH_MM * POINTS_PER_MM
   const sideModules = matrixSize + QUIET_ZONE_MODULES * 2
 
-  for (let dimensionSize = 12; dimensionSize >= 7; dimensionSize -= 0.5) {
-    if (measure(label.dimensions, dimensionSize, true) > dimensionWidthPt) {
-      continue
-    }
+  for (let dimensionSize = 9; dimensionSize >= 5.5; dimensionSize -= 0.5) {
     const dimensionRow: StockLabelTextRow = {
       text: label.dimensions,
       size: dimensionSize,
-      bold: true,
+      bold: false,
       leading: dimensionSize * 1.2,
-      gapBefore: 0,
+      gapBefore: DIMENSION_GAP_MM * POINTS_PER_MM,
     }
-    const qrAvailableHeightPt = heightPt - verticalMarginPt * 2 - dimensionRow.leading - dimensionGapPt
-    const qrAvailableWidthPt = dimensionWidthPt - gapPt - MINIMUM_TEXT_WIDTH_MM * POINTS_PER_MM
-    const maximumDots = Math.floor(Math.min(qrAvailableHeightPt, qrAvailableWidthPt) / (sideModules * DOT_POINTS))
+    const maximumDots = Math.floor(Math.min(availableHeightPt, qrAvailableWidthPt) / (sideModules * DOT_POINTS))
 
     for (let moduleDots = maximumDots; moduleDots >= MINIMUM_MODULE_DOTS; moduleDots--) {
       const moduleSizePt = moduleDots * DOT_POINTS
       const qrOuterSizePt = sideModules * moduleSizePt
-      const qrLeftPt = ceilToDot(printableLeftPt + marginPt)
-      const qrBottomPt = floorToDot(heightPt - verticalMarginPt - qrOuterSizePt)
       const textXPt = qrLeftPt + qrOuterSizePt + gapPt
-      const contentRightPt = printableLeftPt + printableWidthPt - marginPt
       const textWidthPt = contentRightPt - textXPt
-      const minimumQrBottomPt = verticalMarginPt + dimensionRow.leading + dimensionGapPt
-      if (qrBottomPt < minimumQrBottomPt || textWidthPt < MINIMUM_TEXT_WIDTH_MM * POINTS_PER_MM) {
+      if (
+        textWidthPt < MINIMUM_TEXT_WIDTH_MM * POINTS_PER_MM
+        || measure(label.dimensions, dimensionSize, false) > textWidthPt
+      ) {
         continue
       }
-      const nameAndDetailRows = makeTextRows(label, textWidthPt, measure)
-      if (!nameAndDetailRows || rowsHeight(nameAndDetailRows) > qrAvailableHeightPt) {
+      const textRows = makeTextRows(label, textWidthPt, dimensionRow, availableHeightPt, measure)
+      if (!textRows) {
         continue
       }
+      const textTopPt = (heightPt + rowsHeight(textRows)) / 2
+      const qrBottomPt = floorToDot((heightPt - qrOuterSizePt) / 2)
       return {
         widthPt,
         heightPt,
@@ -269,9 +276,9 @@ export function planStockLabelLayout(
         qrBottomPt,
         textXPt,
         textWidthPt,
-        nameAndDetailRows,
+        textRows,
         dimensionRow,
-        dimensionXPt: printableLeftPt + marginPt,
+        textTopPt,
       }
     }
   }
@@ -346,15 +353,7 @@ function drawLabel(
 ): void {
   page.drawRectangle({ x: 0, y: 0, width: layout.widthPt, height: layout.heightPt, color: rgb(1, 1, 1) })
   drawQr(page, matrix, layout)
-  const textTop = layout.heightPt - VERTICAL_MARGIN_MM * POINTS_PER_MM
-  drawRows(page, layout.nameAndDetailRows, layout.textXPt, textTop, layout.textWidthPt, regular, bold)
-  page.drawText(layout.dimensionRow.text, {
-    x: layout.dimensionXPt,
-    y: VERTICAL_MARGIN_MM * POINTS_PER_MM,
-    size: layout.dimensionRow.size,
-    font: bold,
-    color: rgb(0, 0, 0),
-  })
+  drawRows(page, layout.textRows, layout.textXPt, layout.textTopPt, layout.textWidthPt, regular, bold)
 }
 
 function checkCancelled(signal?: AbortSignal): void {
@@ -400,7 +399,7 @@ export async function generateStockLabelPdf(
     checkCancelled(signal)
     try {
       assertFontSupportsText(bold, label.materialName)
-      assertFontSupportsText(bold, label.dimensions)
+      assertFontSupportsText(regular, label.dimensions)
       assertFontSupportsText(regular, label.kind === 'offcut' ? 'Offcut' : 'Full panel')
       if (label.grainLabel) {
         assertFontSupportsText(regular, label.grainLabel)

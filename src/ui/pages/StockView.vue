@@ -13,6 +13,7 @@ import { useStockLabelService } from '@/ui/composables/use-stock-label-service'
 import { persistenceErrorMessage } from '@/ui/utils/persistence-error-message'
 import MaterialThumbnail from '@/ui/components/materials/MaterialThumbnail.vue'
 import AppIcon from '@/ui/components/common/AppIcon.vue'
+import AppActionMenu from '@/ui/components/common/AppActionMenu.vue'
 import AppButton from '@/ui/components/common/AppButton.vue'
 import AppDialog from '@/ui/components/common/AppDialog.vue'
 import StockForm from '@/ui/components/inventory/StockForm.vue'
@@ -24,6 +25,7 @@ const props = defineProps<{ stockLink?: unknown }>()
 const writer = useStockRepository()
 const repository = writer ?? useCatalogStockRepository()
 const labelService = useStockLabelService()
+const stockActionsMenu = ref<{ focus(): void } | null>(null)
 const materialRepository = useMaterialRepository()
 const stock = shallowRef<readonly StockItem[]>([])
 const orders = shallowRef<readonly StockOrder[]>([])
@@ -288,6 +290,12 @@ async function openForm(item: StockItem | null = null): Promise<void> {
   document.getElementById('stock-material')?.focus()
 }
 
+async function closeLabels(): Promise<void> {
+  labelsOpen.value = false
+  await nextTick()
+  stockActionsMenu.value?.focus()
+}
+
 function closeForm(): void {
   if (!busy.value) {
     formOpen.value = false;
@@ -371,16 +379,7 @@ onMounted(() => {
           Physically owned panels and offcuts. Catalog products are not inventory.
         </p>
       </div>
-      <div class="flex gap-2">
-        <AppButton
-          v-if="labelService"
-          variant="secondary"
-          :disabled="loading || Boolean(error) || !stock.length"
-          aria-describedby="stock-print-labels-help"
-          @click="labelsOpen = true"
-        >
-          <AppIcon name="printer" />Print labels
-        </AppButton>
+      <div class="flex shrink-0 flex-nowrap items-center gap-2">
         <button
           type="button"
           class="button button-primary"
@@ -389,12 +388,33 @@ onMounted(() => {
         >
           <AppIcon name="plus" />Add to stock
         </button>
+        <AppActionMenu
+          id="stock-actions-menu"
+          ref="stockActionsMenu"
+          v-slot="{ close }"
+          label="More stock actions"
+          menu-label="Stock actions"
+          size="default"
+          variant="secondary"
+          icon="vertical"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            class="action-menu-item"
+            :disabled="!labelService || loading || Boolean(error) || !stock.length"
+            aria-describedby="stock-print-labels-help"
+            @click="close(true); labelsOpen = true"
+          >
+            Print labels
+          </button>
+        </AppActionMenu>
       </div>
     </header>
     <span
       id="stock-print-labels-help"
       class="sr-only"
-    >{{ stock.length ? 'Print QR labels for selected stock items.' : 'Add stock items to enable label printing.' }}</span>
+    >{{ !labelService ? 'Label generation is unavailable.' : stock.length ? 'Print QR labels for selected stock items.' : 'Add stock items to enable label printing.' }}</span>
     <p
       v-if="notice"
       role="status"
@@ -796,7 +816,7 @@ onMounted(() => {
       :groups="sections"
       :all-groups="labelGroups"
       :filters-active="labelFiltersActive"
-      @close="labelsOpen = false"
+      @close="closeLabels"
     />
   </section>
 </template>

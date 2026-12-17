@@ -137,7 +137,7 @@ const itemIssueDetails = computed(() => itemIssues.value.map(issue => {
     : issue.kind === 'missingMaterial'
       ? 'has a missing material'
       : issue.kind === 'labelTooSmall'
-        ? 'does not fit this label size'
+        ? 'does not fit this label size; try a wider label'
         : 'contains characters unsupported by the PDF font'
   return `${reference}: ${explanation}.`
 }))
@@ -175,7 +175,7 @@ function messageFor(resultError: StockLabelError): string {
       return `The selection contains ${String(resultError.total)} labels. A PDF can contain no more than ${String(resultError.limit)}; reduce copies or clear some items.`
     case 'itemIssues':
       itemIssues.value = resultError.issues
-      return 'Some selected items could not be labeled. Uncheck them or choose a larger label size.'
+      return 'Some selected items could not be labeled. Uncheck them or try a wider label size.'
     case 'storageFailure':
       return `Stock information could not be read. ${resultError.message}`
     case 'generationFailure':

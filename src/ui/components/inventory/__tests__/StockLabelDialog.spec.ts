@@ -208,7 +208,7 @@ describe('StockLabelDialog', () => {
     await runDebounce()
     expect(wrapper.get('[role="alert"]').text()).toContain('Some selected items could not be labeled')
     expect(wrapper.get('[aria-label="Items with label errors"]').text()).toContain('Birch plywood · 800 × 400.5 × 18 mm: no longer exists.')
-    expect(wrapper.get('[aria-label="Items with label errors"]').text()).toContain('Birch plywood · 2500 × 1250 × 19 mm: does not fit this label size.')
+    expect(wrapper.get('[aria-label="Items with label errors"]').text()).toContain('Birch plywood · 2500 × 1250 × 19 mm: does not fit this label size; try a wider label.')
     expect(wrapper.findAll('canvas')).toHaveLength(0)
   })
 
