@@ -1,5 +1,5 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont } from 'pdf-lib'
-import type { StockLabelPdfDocument, StockLabelPdfResult } from '@/application/export/stock-label-service'
+import type { StockLabelPdfDocument, StockLabelPdfItem, StockLabelPdfItemError, StockLabelPdfResult } from '@/application/export/stock-label-service'
 import { toMm, toPositiveUm } from '@/domain/geometry/units'
 
 const POINTS_PER_MM = 72 / 25.4
@@ -10,7 +10,8 @@ const MINIMUM_MODULE_DOTS = 3
 const OUTER_MARGIN_MM = 1.25
 const VERTICAL_MARGIN_MM = 1.5
 const QR_TEXT_GAP_MM = 1
-const MINIMUM_TEXT_WIDTH_MM = 10
+const MINIMUM_TEXT_WIDTH_MM = 9
+const DIMENSION_GAP_MM = 0.7
 
 export interface StockLabelQrMatrix {
   readonly size: number
@@ -38,7 +39,9 @@ export interface StockLabelPdfLayout {
   readonly qrBottomPt: number
   readonly textXPt: number
   readonly textWidthPt: number
-  readonly textRows: readonly StockLabelTextRow[]
+  readonly nameAndDetailRows: readonly StockLabelTextRow[]
+  readonly dimensionRow: StockLabelTextRow
+  readonly dimensionXPt: number
 }
 
 export type StockLabelTextMeasure = (text: string, size: number, bold: boolean) => number
@@ -87,7 +90,7 @@ function ellipsize(text: string, width: number, size: number, measure: StockLabe
   return `${characters.join('').trimEnd()}${suffix}`
 }
 
-function wrapName(name: string, width: number, size: number, measure: StockLabelTextMeasure): { lines: string[]; truncated: boolean } | null {
+function wrapName(name: string, width: number, size: number, measure: StockLabelTextMeasure): string[] | null {
   const lines: string[] = []
   let current = ''
   let truncated = false
@@ -125,7 +128,7 @@ function wrapName(name: string, width: number, size: number, measure: StockLabel
     }
     lines[last] = finalLine
   }
-  return lines.length ? { lines, truncated } : null
+  return lines.length ? lines : null
 }
 
 function wrapWords(text: string, width: number, size: number, bold: boolean, measure: StockLabelTextMeasure): string[] | null {
@@ -152,46 +155,6 @@ function wrapWords(text: string, width: number, size: number, bold: boolean, mea
   return lines.length ? lines : null
 }
 
-function textRows(
-  document: StockLabelPdfDocument,
-  width: number,
-  maxHeight: number,
-  measure: StockLabelTextMeasure,
-): StockLabelTextRow[] | null {
-  for (const nameSize of [10, 9.5, 9, 8.5, 8, 7.5]) {
-    for (const detailSize of [7, 6.5, 6]) {
-      const name = wrapName(document.materialName, width, nameSize, measure)
-      const dimensions = wrapWords(document.dimensions, width, detailSize, false, measure)
-      const type = wrapWords(document.kind === 'offcut' ? 'Offcut' : 'Full panel', width, detailSize, false, measure)
-      const grain = document.grainLabel
-        ? wrapWords(document.grainLabel, width, detailSize, false, measure)
-        : []
-      if (!name || !dimensions || !type || !grain) {
-        continue
-      }
-
-      const rows: StockLabelTextRow[] = []
-      const addGroup = (lines: readonly string[], size: number, bold: boolean, gap: number) => {
-        lines.forEach((text, index) => rows.push({
-          text,
-          size,
-          bold,
-          leading: size * 1.2,
-          gapBefore: index === 0 ? gap : 0,
-        }))
-      }
-      addGroup(name.lines, nameSize, true, 0)
-      addGroup(dimensions, detailSize, false, 2)
-      addGroup(type, detailSize, false, 1)
-      addGroup(grain, detailSize, false, 1)
-      if (rowsHeight(rows) <= maxHeight) {
-        return rows
-      }
-    }
-  }
-  return null
-}
-
 function rowsHeight(rows: readonly StockLabelTextRow[]): number {
   return rows.reduce((height, row) => height + row.leading + row.gapBefore, 0)
 }
@@ -204,69 +167,114 @@ function floorToDot(value: number): number {
   return Math.floor(value / DOT_POINTS) * DOT_POINTS
 }
 
-function minimumTextWidth(document: StockLabelPdfDocument, measure: StockLabelTextMeasure): number {
-  const requiredWords = [
-    ...words(document.dimensions),
-    ...words(document.kind === 'offcut' ? 'Offcut' : 'Full panel'),
-    ...words(document.grainLabel ?? ''),
-  ]
-  const textWidth = requiredWords.reduce((maximum, word) => Math.max(maximum, measure(word, 6, false)), 0)
-  return Math.max(MINIMUM_TEXT_WIDTH_MM * POINTS_PER_MM, textWidth)
+function makeTextRows(label: StockLabelPdfItem, width: number, measure: StockLabelTextMeasure): StockLabelTextRow[] | null {
+  for (const nameSize of [10, 9.5, 9, 8.5, 8, 7.5, 7]) {
+    const nameLines = wrapName(label.materialName, width, nameSize, measure)
+    if (!nameLines) {
+      continue
+    }
+    for (const detailSize of [7, 6.5, 6]) {
+      const type = wrapWords(label.kind === 'offcut' ? 'Offcut' : 'Full panel', width, detailSize, false, measure)
+      const grain = label.grainLabel ? wrapWords(label.grainLabel, width, detailSize, false, measure) : []
+      if (!type || !grain) {
+        continue
+      }
+      const rows: StockLabelTextRow[] = []
+      nameLines.forEach(text => rows.push({
+        text,
+        size: nameSize,
+        bold: true,
+        leading: nameSize * 1.2,
+        gapBefore: 0,
+      }))
+      type.forEach((text, index) => rows.push({
+        text,
+        size: detailSize,
+        bold: false,
+        leading: detailSize * 1.2,
+        gapBefore: index === 0 ? 2 : 0,
+      }))
+      grain.forEach((text, index) => rows.push({
+        text,
+        size: detailSize,
+        bold: false,
+        leading: detailSize * 1.2,
+        gapBefore: index === 0 ? 1 : 0,
+      }))
+      return rows
+    }
+  }
+  return null
 }
 
 export function planStockLabelLayout(
-  document: StockLabelPdfDocument,
+  document: Pick<StockLabelPdfDocument, 'widthMm' | 'heightMm'>,
+  label: StockLabelPdfItem,
   matrixSize: number,
   measure: StockLabelTextMeasure,
 ): StockLabelPdfLayout | null {
-  const widthUm = toPositiveUm(document.widthMm)
-  const heightUm = toPositiveUm(document.heightMm)
-  const printableWidthUm = Math.min(widthUm, toPositiveUm(PRINTABLE_WIDTH_LIMIT_MM))
-  const printableWidthMm = toMm(printableWidthUm)
-  const widthPt = toMm(widthUm) * POINTS_PER_MM
-  const heightPt = toMm(heightUm) * POINTS_PER_MM
-  const printableWidthPt = printableWidthMm * POINTS_PER_MM
+  const widthPt = toPositiveUm(document.widthMm) / 1000 * POINTS_PER_MM
+  const heightPt = toPositiveUm(document.heightMm) / 1000 * POINTS_PER_MM
+  const printableWidthMm = Math.min(document.widthMm, PRINTABLE_WIDTH_LIMIT_MM)
+  const printableWidthPt = toMm(toPositiveUm(printableWidthMm)) * POINTS_PER_MM
   const printableLeftPt = (widthPt - printableWidthPt) / 2
-  const contentLeftPt = ceilToDot(printableLeftPt + OUTER_MARGIN_MM * POINTS_PER_MM)
-  const contentRightPt = printableLeftPt + printableWidthPt - OUTER_MARGIN_MM * POINTS_PER_MM
-  const contentTopPt = heightPt - VERTICAL_MARGIN_MM * POINTS_PER_MM
-  const contentBottomPt = VERTICAL_MARGIN_MM * POINTS_PER_MM
-  const contentHeightPt = contentTopPt - contentBottomPt
-  const textGapPt = QR_TEXT_GAP_MM * POINTS_PER_MM
-  const minTextWidthPt = minimumTextWidth(document, measure)
-  const quietModules = matrixSize + QUIET_ZONE_MODULES * 2
-  const maxQrSizePt = Math.min(contentHeightPt, contentRightPt - contentLeftPt - textGapPt - minTextWidthPt)
-  const maxModuleDots = Math.floor(maxQrSizePt / (quietModules * DOT_POINTS))
+  const marginPt = OUTER_MARGIN_MM * POINTS_PER_MM
+  const verticalMarginPt = VERTICAL_MARGIN_MM * POINTS_PER_MM
+  const gapPt = QR_TEXT_GAP_MM * POINTS_PER_MM
+  const dimensionGapPt = DIMENSION_GAP_MM * POINTS_PER_MM
+  const dimensionWidthPt = printableWidthPt - marginPt * 2
+  const sideModules = matrixSize + QUIET_ZONE_MODULES * 2
 
-  for (let moduleDots = maxModuleDots; moduleDots >= MINIMUM_MODULE_DOTS; moduleDots--) {
-    const moduleSizePt = moduleDots * DOT_POINTS
-    const qrOuterSizePt = quietModules * moduleSizePt
-    const qrLeftPt = contentLeftPt
-    const textXPt = qrLeftPt + qrOuterSizePt + textGapPt
-    const textWidthPt = contentRightPt - textXPt
-    const rows = textRows(document, textWidthPt, contentHeightPt, measure)
-    if (!rows) {
+  for (let dimensionSize = 12; dimensionSize >= 7; dimensionSize -= 0.5) {
+    if (measure(label.dimensions, dimensionSize, true) > dimensionWidthPt) {
       continue
     }
+    const dimensionRow: StockLabelTextRow = {
+      text: label.dimensions,
+      size: dimensionSize,
+      bold: true,
+      leading: dimensionSize * 1.2,
+      gapBefore: 0,
+    }
+    const qrAvailableHeightPt = heightPt - verticalMarginPt * 2 - dimensionRow.leading - dimensionGapPt
+    const qrAvailableWidthPt = dimensionWidthPt - gapPt - MINIMUM_TEXT_WIDTH_MM * POINTS_PER_MM
+    const maximumDots = Math.floor(Math.min(qrAvailableHeightPt, qrAvailableWidthPt) / (sideModules * DOT_POINTS))
 
-    const qrBottomPt = floorToDot(contentBottomPt + (contentHeightPt - qrOuterSizePt) / 2)
-    return {
-      widthPt,
-      heightPt,
-      printableWidthMm,
-      printableLeftPt,
-      moduleDots,
-      moduleSizePt,
-      quietZoneModules: QUIET_ZONE_MODULES,
-      qrOuterSizePt,
-      qrLeftPt,
-      qrBottomPt,
-      textXPt,
-      textWidthPt,
-      textRows: rows,
+    for (let moduleDots = maximumDots; moduleDots >= MINIMUM_MODULE_DOTS; moduleDots--) {
+      const moduleSizePt = moduleDots * DOT_POINTS
+      const qrOuterSizePt = sideModules * moduleSizePt
+      const qrLeftPt = ceilToDot(printableLeftPt + marginPt)
+      const qrBottomPt = floorToDot(heightPt - verticalMarginPt - qrOuterSizePt)
+      const textXPt = qrLeftPt + qrOuterSizePt + gapPt
+      const contentRightPt = printableLeftPt + printableWidthPt - marginPt
+      const textWidthPt = contentRightPt - textXPt
+      const minimumQrBottomPt = verticalMarginPt + dimensionRow.leading + dimensionGapPt
+      if (qrBottomPt < minimumQrBottomPt || textWidthPt < MINIMUM_TEXT_WIDTH_MM * POINTS_PER_MM) {
+        continue
+      }
+      const nameAndDetailRows = makeTextRows(label, textWidthPt, measure)
+      if (!nameAndDetailRows || rowsHeight(nameAndDetailRows) > qrAvailableHeightPt) {
+        continue
+      }
+      return {
+        widthPt,
+        heightPt,
+        printableWidthMm,
+        printableLeftPt,
+        moduleDots,
+        moduleSizePt,
+        quietZoneModules: QUIET_ZONE_MODULES,
+        qrOuterSizePt,
+        qrLeftPt,
+        qrBottomPt,
+        textXPt,
+        textWidthPt,
+        nameAndDetailRows,
+        dimensionRow,
+        dimensionXPt: printableLeftPt + marginPt,
+      }
     }
   }
-
   return null
 }
 
@@ -313,22 +321,40 @@ function drawQr(page: ReturnType<PDFDocument['addPage']>, matrix: StockLabelQrMa
   }
 }
 
-function drawText(page: ReturnType<PDFDocument['addPage']>, layout: StockLabelPdfLayout, regular: PDFFont, bold: PDFFont): void {
-  const usedHeight = rowsHeight(layout.textRows)
-  const contentTopPt = layout.heightPt - VERTICAL_MARGIN_MM * POINTS_PER_MM
-  let baseline = contentTopPt - (contentTopPt - VERTICAL_MARGIN_MM * POINTS_PER_MM - usedHeight) / 2
-  for (const row of layout.textRows) {
-    baseline -= row.gapBefore
-    baseline -= row.size
+function drawRows(page: ReturnType<PDFDocument['addPage']>, rows: readonly StockLabelTextRow[], x: number, top: number, fontWidth: number, regular: PDFFont, bold: PDFFont): void {
+  let baseline = top
+  for (const row of rows) {
+    baseline -= row.gapBefore + row.size
     page.drawText(row.text, {
-      x: layout.textXPt,
+      x,
       y: baseline,
       size: row.size,
       font: row.bold ? bold : regular,
       color: rgb(0, 0, 0),
+      maxWidth: fontWidth,
     })
     baseline -= row.leading - row.size
   }
+}
+
+function drawLabel(
+  page: ReturnType<PDFDocument['addPage']>,
+  matrix: StockLabelQrMatrix,
+  layout: StockLabelPdfLayout,
+  regular: PDFFont,
+  bold: PDFFont,
+): void {
+  page.drawRectangle({ x: 0, y: 0, width: layout.widthPt, height: layout.heightPt, color: rgb(1, 1, 1) })
+  drawQr(page, matrix, layout)
+  const textTop = layout.heightPt - VERTICAL_MARGIN_MM * POINTS_PER_MM
+  drawRows(page, layout.nameAndDetailRows, layout.textXPt, textTop, layout.textWidthPt, regular, bold)
+  page.drawText(layout.dimensionRow.text, {
+    x: layout.dimensionXPt,
+    y: VERTICAL_MARGIN_MM * POINTS_PER_MM,
+    size: layout.dimensionRow.size,
+    font: bold,
+    color: rgb(0, 0, 0),
+  })
 }
 
 function checkCancelled(signal?: AbortSignal): void {
@@ -337,58 +363,77 @@ function checkCancelled(signal?: AbortSignal): void {
   }
 }
 
+interface LabelPlan {
+  readonly index: number
+  readonly label: StockLabelPdfItem
+  readonly matrix: StockLabelQrMatrix
+  readonly layout: StockLabelPdfLayout
+}
+
 export async function generateStockLabelPdf(
   document: StockLabelPdfDocument,
   signal?: AbortSignal,
 ): Promise<StockLabelPdfResult> {
-  try {
+  checkCancelled(signal)
+  const pdf = await PDFDocument.create()
+  const regular = await pdf.embedFont(StandardFonts.Helvetica)
+  const bold = await pdf.embedFont(StandardFonts.HelveticaBold)
+  const plans: LabelPlan[] = []
+  const issues: { index: number; kind: StockLabelPdfItemError }[] = []
+
+  for (let index = 0; index < document.labels.length; index++) {
     checkCancelled(signal)
+    const label = document.labels[index]
+    if (!label) {
+      continue
+    }
     let matrix: StockLabelQrMatrix
     try {
-      matrix = await encodeStockLabelQr(document.qrContent)
+      matrix = await encodeStockLabelQr(label.qrContent)
     } catch (cause) {
       if (isQrCapacityError(cause)) {
-        return { ok: false, error: { kind: 'labelTooSmall' } }
+        issues.push({ index, kind: 'labelTooSmall' })
+        continue
       }
       throw cause
     }
     checkCancelled(signal)
-    const pdf = await PDFDocument.create()
-    const regular = await pdf.embedFont(StandardFonts.Helvetica)
-    const bold = await pdf.embedFont(StandardFonts.HelveticaBold)
-    assertFontSupportsText(bold, document.materialName)
-    assertFontSupportsText(regular, document.dimensions)
-    assertFontSupportsText(regular, document.kind === 'offcut' ? 'Offcut' : 'Full panel')
-    if (document.grainLabel) {
-      assertFontSupportsText(regular, document.grainLabel)
+    try {
+      assertFontSupportsText(bold, label.materialName)
+      assertFontSupportsText(bold, label.dimensions)
+      assertFontSupportsText(regular, label.kind === 'offcut' ? 'Offcut' : 'Full panel')
+      if (label.grainLabel) {
+        assertFontSupportsText(regular, label.grainLabel)
+      }
+    } catch (cause) {
+      if (cause instanceof UnsupportedPdfCharactersError) {
+        issues.push({ index, kind: 'unsupportedCharacters' })
+        continue
+      }
+      throw cause
     }
-    const layout = planStockLabelLayout(document, matrix.size, measureWithFonts(regular, bold))
+    const layout = planStockLabelLayout(document, label, matrix.size, measureWithFonts(regular, bold))
     if (!layout) {
-      return { ok: false, error: { kind: 'labelTooSmall' } }
+      issues.push({ index, kind: 'labelTooSmall' })
+      continue
     }
-
-    for (let index = 0; index < document.copies; index++) {
-      checkCancelled(signal)
-      const page = pdf.addPage([layout.widthPt, layout.heightPt])
-      page.drawRectangle({
-        x: 0,
-        y: 0,
-        width: layout.widthPt,
-        height: layout.heightPt,
-        color: rgb(1, 1, 1),
-      })
-      drawQr(page, matrix, layout)
-      drawText(page, layout, regular, bold)
-    }
-    checkCancelled(signal)
-    const savedBytes = await pdf.save()
-    const bytes = new Uint8Array(savedBytes.byteLength)
-    bytes.set(savedBytes)
-    return { ok: true, bytes }
-  } catch (cause) {
-    if (cause instanceof UnsupportedPdfCharactersError) {
-      return { ok: false, error: { kind: 'unsupportedCharacters' } }
-    }
-    throw cause
+    plans.push({ index, label, matrix, layout })
   }
+
+  if (issues.length) {
+    return { ok: false, error: { kind: 'labelIssues', issues } }
+  }
+
+  for (const plan of plans) {
+    for (let copy = 0; copy < plan.label.copies; copy++) {
+      checkCancelled(signal)
+      const page = pdf.addPage([plan.layout.widthPt, plan.layout.heightPt])
+      drawLabel(page, plan.matrix, plan.layout, regular, bold)
+    }
+  }
+  checkCancelled(signal)
+  const savedBytes = await pdf.save()
+  const bytes = new Uint8Array(savedBytes.byteLength)
+  bytes.set(savedBytes)
+  return { ok: true, bytes }
 }

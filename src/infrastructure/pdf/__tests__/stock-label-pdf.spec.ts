@@ -1,11 +1,11 @@
 import { TextDecoder, TextEncoder } from 'node:util'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import jsQR from 'jsqr'
-import { PDFArray, PDFDict, PDFDocument, PDFName } from 'pdf-lib'
+import { PDFArray, PDFDict, PDFDocument, PDFName, StandardFonts } from 'pdf-lib'
 import PDFRawStream from 'pdf-lib/cjs/core/objects/PDFRawStream.js'
 import { decodePDFRawStream } from 'pdf-lib/cjs/core/streams/decode.js'
-import type { StockLabelPdfDocument } from '@/application/export/stock-label-service'
-import { encodeStockLabelQr, generateStockLabelPdf, planStockLabelLayout } from '../stock-label-pdf'
+import type { StockLabelPdfDocument, StockLabelPdfItem } from '@/application/export/stock-label-service'
+import { encodeStockLabelQr, generateStockLabelPdf, planStockLabelLayout, type StockLabelTextMeasure } from '../stock-label-pdf'
 
 const mmToPt = (millimeters: number) => millimeters * 72 / 25.4
 const dotPt = 72 / 203
@@ -22,15 +22,19 @@ afterAll(() => {
   vi.stubGlobal('TextDecoder', originalTextDecoder)
 })
 
-const label = (overrides: Partial<StockLabelPdfDocument> = {}): StockLabelPdfDocument => ({
-  widthMm: 40,
-  heightMm: 30,
+const labelItem = (overrides: Partial<StockLabelPdfItem> = {}): StockLabelPdfItem => ({
   copies: 2,
   qrContent: 'https://stock.example.test/wood/#/stock?item=stock-item-1',
   materialName: 'Birch plywood',
-  dimensions: '800 × 400.5 × 18 mm',
+  dimensions: '800×400.5×18 mm',
   kind: 'offcut',
   grainLabel: 'Grain: Length',
+  ...overrides,
+})
+const label = (overrides: Partial<StockLabelPdfDocument> = {}): StockLabelPdfDocument => ({
+  widthMm: 40,
+  heightMm: 30,
+  labels: [labelItem()],
   ...overrides,
 })
 
@@ -46,8 +50,7 @@ function pageOperators(pdf: PDFDocument, pageNumber: number): string {
     if (!(resolved instanceof PDFRawStream)) {
       throw new Error('Expected a PDF content stream.')
     }
-    const stream = resolved
-    return new TextDecoder().decode(decodePDFRawStream(stream).decode())
+    return new TextDecoder().decode(decodePDFRawStream(resolved).decode())
   }).join('\n')
 }
 
@@ -78,6 +81,17 @@ function decodeMatrix(matrix: Awaited<ReturnType<typeof encodeStockLabelQr>>): s
   return jsQR(pixels, side, side, { inversionAttempts: 'dontInvert' })?.data ?? null
 }
 
+function winAnsiText(text: string): string {
+  return `<${Array.from(text).map(character => character.charCodeAt(0).toString(16).padStart(2, '0')).join('').toUpperCase()}>`
+}
+
+async function measureWithHelvetica(): Promise<StockLabelTextMeasure> {
+  const pdf = await PDFDocument.create()
+  const regular = await pdf.embedFont(StandardFonts.Helvetica)
+  const bold = await pdf.embedFont(StandardFonts.HelveticaBold)
+  return (text, size, isBold) => (isBold ? bold : regular).widthOfTextAtSize(text, size)
+}
+
 describe('stock label PDF', () => {
   it('decodes QR matrices for URL and Unicode detail payloads', async () => {
     for (const content of [
@@ -89,23 +103,28 @@ describe('stock label PDF', () => {
     }
   })
 
-  it('creates an exact-size vector page per copy without PDF image objects', async () => {
-    const result = await generateStockLabelPdf(label())
+  it('creates exact-size vector pages in item order, with copies consecutive and no image objects', async () => {
+    const document = label({ labels: [
+      labelItem({ copies: 2, materialName: 'Birch plywood', dimensions: '800×300×9 mm' }),
+      labelItem({ copies: 1, materialName: 'Oak board', dimensions: '2500×1250×19 mm', kind: 'fullPanel' }),
+    ] })
+    const result = await generateStockLabelPdf(document)
     expect(result.ok).toBe(true)
     if (!result.ok) {
       return
     }
     const pdf = await PDFDocument.load(result.bytes)
     const pages = pdf.getPages()
-    expect(pages).toHaveLength(2)
-    for (const page of pages) {
+    expect(pages).toHaveLength(3)
+    const expectedDimensions = ['800×300×9 mm', '800×300×9 mm', '2500×1250×19 mm']
+    for (const [index, page] of pages.entries()) {
       expect(page.getWidth()).toBeCloseTo(mmToPt(40), 8)
       expect(page.getHeight()).toBeCloseTo(mmToPt(30), 8)
-      const operators = pageOperators(pdf, pages.indexOf(page))
+      const operators = pageOperators(pdf, index)
       expect(operators).toContain(' m')
       expect(operators).toContain(' l')
       expect(operators).toMatch(/(?:^|\s)f(?:\s|$)/u)
-      expect(operators).toContain(' Tj')
+      expect(operators).toContain(`${winAnsiText(expectedDimensions[index] ?? '')} Tj`)
       expect(operators).not.toMatch(/\sDo\b/u)
       const colors = [...operators.matchAll(/([\d.]+\s+[\d.]+\s+[\d.]+)\s+rg/gu)].map(match => match[1])
       expect(colors.length).toBeGreaterThan(0)
@@ -116,11 +135,40 @@ describe('stock label PDF', () => {
     }
   })
 
+  it.each([
+    [40, 30, '800×300×9 mm'],
+    [50, 30, '2500×1250×19 mm'],
+    [50, 40, '800.25×300.5×9.75 mm'],
+  ])('prints one exact bold dimension line on a %s × %s mm label', async (widthMm, heightMm, dimensions) => {
+    const document = label({ widthMm, heightMm, labels: [labelItem({ copies: 1, dimensions })] })
+    const firstLabel = document.labels[0]
+    if (!firstLabel) {
+      throw new Error('Expected a label.')
+    }
+    const result = await generateStockLabelPdf(document)
+    expect(result.ok).toBe(true)
+    if (!result.ok) {
+      return
+    }
+    const pdf = await PDFDocument.load(result.bytes)
+    const operators = pageOperators(pdf, 0)
+    const encodedLine = `${winAnsiText(dimensions)} Tj`
+    expect(operators.split(encodedLine)).toHaveLength(2)
+    const layout = planStockLabelLayout(document, firstLabel, (await encodeStockLabelQr(firstLabel.qrContent)).size, await measureWithHelvetica())
+    expect(layout?.dimensionRow.text).toBe(dimensions)
+    expect(layout?.dimensionRow.bold).toBe(true)
+    expect(layout?.dimensionRow.size).toBeGreaterThanOrEqual(7)
+    expect(layout?.dimensionRow.size).toBeLessThanOrEqual(12)
+  })
+
   it('uses whole-dot modules, a four-module quiet zone and a centered 48 mm area', async () => {
     const document = label({ widthMm: 50, heightMm: 40 })
-    const matrix = await encodeStockLabelQr(document.qrContent)
-    const measure = (text: string, size: number, bold: boolean) => text.length * size * (bold ? 0.56 : 0.5)
-    const layout = planStockLabelLayout(document, matrix.size, measure)
+    const firstLabel = document.labels[0]
+    if (!firstLabel) {
+      throw new Error('Expected a label.')
+    }
+    const matrix = await encodeStockLabelQr(firstLabel.qrContent)
+    const layout = planStockLabelLayout(document, firstLabel, matrix.size, await measureWithHelvetica())
 
     expect(layout).not.toBeNull()
     if (!layout) {
@@ -136,36 +184,67 @@ describe('stock label PDF', () => {
     expect(layout.quietZoneModules).toBe(4)
     expect(layout.qrOuterSizePt / layout.moduleSizePt).toBe(matrix.size + 8)
     expect(layout.qrLeftPt + layout.qrOuterSizePt).toBeLessThanOrEqual(layout.printableLeftPt + mmToPt(48))
+    expect(layout.dimensionXPt).toBeGreaterThan(layout.printableLeftPt)
+    expect(layout.textXPt).toBeGreaterThan(layout.qrLeftPt + layout.qrOuterSizePt)
   })
 
-  it('wraps and ellipsizes long names without dropping dimension text, and supports accents', async () => {
-    const document = label({ materialName: 'European steamed beech plywood solid oak veneer' })
-    const matrix = await encodeStockLabelQr(document.qrContent)
-    const measure = (text: string, size: number, bold: boolean) => text.length * size * (bold ? 0.56 : 0.5)
-    const layout = planStockLabelLayout(document, matrix.size, measure)
+  it('wraps and ellipsizes long names separately while keeping dimensions in one bold line and accents supported', async () => {
+    const document = label({ labels: [labelItem({ materialName: 'European steamed beech plywood solid oak veneer' })] })
+    const firstLabel = document.labels[0]
+    if (!firstLabel) {
+      throw new Error('Expected a label.')
+    }
+    const matrix = await encodeStockLabelQr(firstLabel.qrContent)
+    const layout = planStockLabelLayout(document, firstLabel, matrix.size, await measureWithHelvetica())
     expect(layout).not.toBeNull()
-    expect(layout?.textRows.filter(row => row.bold)).toHaveLength(2)
-    expect(layout?.textRows.some(row => row.bold && row.text.endsWith('...'))).toBe(true)
-    const dimensionStart = layout?.textRows.findIndex(row => row.text.includes('800')) ?? -1
-    const typeStart = layout?.textRows.findIndex(row => row.text === 'Offcut') ?? -1
-    expect(layout?.textRows.slice(dimensionStart, typeStart).map(row => row.text).join(' ')).toBe(document.dimensions)
+    const nameRows = layout?.nameAndDetailRows.filter(row => row.bold) ?? []
+    expect(nameRows.length).toBeLessThanOrEqual(2)
+    expect(nameRows.some(row => row.text.endsWith('...'))).toBe(true)
+    expect(layout?.dimensionRow.text).toBe('800×400.5×18 mm')
+    expect(layout?.dimensionRow.bold).toBe(true)
 
-    const accented = await generateStockLabelPdf(label({ materialName: 'Chêne massif' }))
+    const accented = await generateStockLabelPdf(label({ labels: [labelItem({ copies: 1, materialName: 'Chêne massif' })] }))
     expect(accented.ok).toBe(true)
   })
 
-  it('returns typed errors for unsupported font characters and labels that cannot fit', async () => {
-    expect(await generateStockLabelPdf(label({ materialName: 'Oak 🌳' }))).toEqual({
+  it('returns item-indexed errors for unsupported characters and dimensions that cannot fit at 7 pt', async () => {
+    const unsupported = label({ labels: [labelItem({ copies: 1, materialName: 'Oak 🌳' })] })
+    expect(await generateStockLabelPdf(unsupported)).toEqual({ ok: false, error: { kind: 'labelIssues', issues: [{ index: 0, kind: 'unsupportedCharacters' }] } })
+
+    const tooLong = label({ labels: [labelItem({ copies: 1, dimensions: `${'8'.repeat(120)} mm` })] })
+    expect(await generateStockLabelPdf(tooLong)).toEqual({ ok: false, error: { kind: 'labelIssues', issues: [{ index: 0, kind: 'labelTooSmall' }] } })
+
+    expect(await generateStockLabelPdf(label({ widthMm: 20, heightMm: 20, labels: [labelItem({ copies: 1 })] }))).toEqual({
       ok: false,
-      error: { kind: 'unsupportedCharacters' },
+      error: { kind: 'labelIssues', issues: [{ index: 0, kind: 'labelTooSmall' }] },
     })
-    expect(await generateStockLabelPdf(label({ widthMm: 20, heightMm: 20, copies: 1 }))).toEqual({
+    expect(await generateStockLabelPdf(label({ labels: [labelItem({ copies: 1, qrContent: 'X'.repeat(10_000) })] }))).toEqual({
       ok: false,
-      error: { kind: 'labelTooSmall' },
+      error: { kind: 'labelIssues', issues: [{ index: 0, kind: 'labelTooSmall' }] },
     })
-    expect(await generateStockLabelPdf(label({ qrContent: 'X'.repeat(10_000) }))).toEqual({
-      ok: false,
-      error: { kind: 'labelTooSmall' },
-    })
+  })
+
+  it('collects independent layout failures instead of returning a partial document', async () => {
+    const result = await generateStockLabelPdf(label({ labels: [
+      labelItem({ copies: 1, materialName: 'Oak 🌳' }),
+      labelItem({ copies: 1, dimensions: `${'9'.repeat(120)} mm` }),
+    ] }))
+
+    expect(result).toEqual({ ok: false, error: { kind: 'labelIssues', issues: [
+      { index: 0, kind: 'unsupportedCharacters' },
+      { index: 1, kind: 'labelTooSmall' },
+    ] } })
+  })
+
+  it('returns null when the bold dimension line cannot fit even at the minimum font size', async () => {
+    const document = label()
+    const firstLabel = document.labels[0]
+    if (!firstLabel) {
+      throw new Error('Expected a label.')
+    }
+    const matrix = await encodeStockLabelQr(firstLabel.qrContent)
+    const impossibleMeasure: StockLabelTextMeasure = (text, size) => text.includes('×') ? (size >= 7 ? 10_000 : 0) : 1
+
+    expect(planStockLabelLayout(document, firstLabel, matrix.size, impossibleMeasure)).toBeNull()
   })
 })

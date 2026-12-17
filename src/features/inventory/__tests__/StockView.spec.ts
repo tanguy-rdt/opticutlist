@@ -1,5 +1,6 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createPinia } from 'pinia'
 import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
 import { createLocalPersistence } from '../../../infrastructure/persistence/local-database'
 import { createStockRepository } from '../../../application/inventory/stock-repository'
@@ -7,6 +8,8 @@ import { stockRepositoryKey } from '@/ui/composables/use-stock-repository'
 import StockView from '@/ui/pages/StockView.vue'
 import { catalogStockRepositoryKey } from '@/ui/composables/use-catalog-repositories'
 import { materialRepositoryKey } from '@/ui/composables/use-material-repository'
+import { stockLabelServiceKey } from '@/ui/composables/use-stock-label-service'
+import type { StockLabelService } from '@/application/export/stock-label-service'
 import { materialSchema } from '../../../domain/model/material'
 import { stockItemSchema } from '../../../domain/model/stock-item'
 import { stockItemIdSchema } from '../../../domain/model/ids'
@@ -18,10 +21,10 @@ const wrappers: VueWrapper[] = []
 afterEach(() => { wrappers.forEach(wrapper => { wrapper.unmount() }); wrappers.length = 0; connections.forEach(connection => { connection.close() }); connections.length = 0; vi.restoreAllMocks() })
 const item = stockItemSchema.parse(validStockItemInput)
 const material = materialSchema.parse(validMaterialInput)
-function setup(routeItem?: unknown) {
+function setup(routeItem?: unknown, labelService?: StockLabelService) {
   const inventory = { list: vi.fn<Repository<typeof item>['list']>().mockResolvedValue({ ok: true, value: [item] }) }
   const materials = { list: vi.fn<Repository<typeof material>['list']>().mockResolvedValue({ ok: true, value: [material] }) }
-  const wrapper = mount(StockView, { props: routeItem === undefined ? {} : { stockLink: routeItem }, global: { provide: { [catalogStockRepositoryKey]: inventory, [materialRepositoryKey]: materials } } }); wrappers.push(wrapper)
+  const wrapper = mount(StockView, { props: routeItem === undefined ? {} : { stockLink: routeItem }, global: { plugins: [createPinia()], provide: { [catalogStockRepositoryKey]: inventory, [materialRepositoryKey]: materials, ...(labelService ? { [stockLabelServiceKey]: labelService } : {}) } } }); wrappers.push(wrapper)
   return { wrapper, inventory, materials }
 }
 describe('existing stock record presentation', () => {
@@ -343,6 +346,44 @@ describe('editable physical inventory workspace', () => {
     await submitStock(wrapper)
     expect(wrapper.get('dialog [role="alert"]').text()).toContain('Stock changed since this form opened')
     expect(await persistence.stockItems.get(item.id)).toEqual({ ok: true, value: { ...item, quantity: 2 } })
+  })
+})
+
+describe('stock label entry point', () => {
+  function labelService() {
+    const generate = vi.fn<StockLabelService['generate']>().mockResolvedValue({
+      ok: true,
+      bytes: new Uint8Array(new ArrayBuffer(8)),
+      pageCount: 1,
+      qr: { kind: 'browser', loopback: false },
+    })
+    return { service: { generate }, generate }
+  }
+
+  it('uses a single header batch action and leaves row actions and stock data unchanged', async () => {
+    const labels = labelService()
+    const { wrapper, inventory } = setup(undefined, labels.service)
+    await flushPromises()
+
+    expect(wrapper.findAll('button').filter(button => button.text() === 'Print labels')).toHaveLength(1)
+    expect(wrapper.get('table').findAll('button').map(button => button.attributes('title'))).not.toContain('Print label')
+    await wrapper.findAll('button').find(button => button.text() === 'Print labels')?.trigger('click')
+    expect(wrapper.text()).toContain('Print stock labels')
+    expect(Object.keys(inventory)).toEqual(['list'])
+    expect(labels.generate).not.toHaveBeenCalled()
+  })
+
+  it('disables the header batch action accessibly when there is no stock', async () => {
+    const { wrapper, inventory } = setup(undefined, labelService().service)
+    await flushPromises()
+    inventory.list.mockResolvedValue({ ok: true, value: [] })
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+
+    const action = wrapper.findAll('button').find(button => button.text() === 'Print labels')
+    expect(action?.attributes('disabled')).toBeDefined()
+    expect(wrapper.get('#stock-print-labels-help').text()).toContain('Add stock items to enable label printing.')
+    expect(wrapper.text()).toContain('No physical stock items yet')
   })
 })
 

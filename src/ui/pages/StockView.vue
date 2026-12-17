@@ -37,7 +37,7 @@ const writeError = ref('')
 const notice = ref('')
 const busy = ref(false)
 const formOpen = ref(false)
-const labelItem = shallowRef<StockItem | null>(null)
+const labelsOpen = ref(false)
 const linkMessage = ref('')
 useDataImportRefresh(refreshOnFocus, () => !loading.value && !busy.value && !formOpen.value)
 const editing = shallowRef<StockItem | null>(null)
@@ -72,6 +72,12 @@ const visible = computed(() => orderStockItems(stock.value, orders.value).filter
     && text.includes(search.value.trim().toLocaleLowerCase())
 }))
 const sections = computed(() => materialGroups.value.map(group => ({ ...group, items: visible.value.filter(item => item.materialId === group.id) })).filter(group => group.items.length))
+const labelGroups = computed(() => materialGroups.value.map(group => ({
+  id: group.id,
+  name: group.name,
+  items: orderStockItems(stock.value.filter(item => item.materialId === group.id), orders.value)
+})).filter(group => group.items.length))
+const labelFiltersActive = computed(() => Boolean(materialFilter.value || search.value.trim() || kindFilter.value || grainFilter.value))
 const selected = computed(() => visible.value.find(item => item.id === selectedId.value))
 const selectedMaterial = computed(() => materials.value.find(material => material.id === selected.value?.materialId))
 const summaries = computed(() => [
@@ -366,6 +372,15 @@ onMounted(() => {
         </p>
       </div>
       <div class="flex gap-2">
+        <AppButton
+          v-if="labelService"
+          variant="secondary"
+          :disabled="loading || Boolean(error) || !stock.length"
+          aria-describedby="stock-print-labels-help"
+          @click="labelsOpen = true"
+        >
+          <AppIcon name="printer" />Print labels
+        </AppButton>
         <button
           type="button"
           class="button button-primary"
@@ -376,6 +391,10 @@ onMounted(() => {
         </button>
       </div>
     </header>
+    <span
+      id="stock-print-labels-help"
+      class="sr-only"
+    >{{ stock.length ? 'Print QR labels for selected stock items.' : 'Add stock items to enable label printing.' }}</span>
     <p
       v-if="notice"
       role="status"
@@ -683,18 +702,6 @@ onMounted(() => {
                     </td><td class="w-px whitespace-nowrap px-3 py-3">
                       <div class="flex items-center justify-end gap-1">
                         <AppButton
-                          v-if="labelService"
-                          variant="ghost"
-                          size="small"
-                          icon-only
-                          :label="`Print label for stock item ${item.id}`"
-                          title="Print label"
-                          :disabled="loading || Boolean(error)"
-                          @click.stop="selectedId = item.id; labelItem = item"
-                        >
-                          <AppIcon name="printer" />
-                        </AppButton>
-                        <AppButton
                           variant="ghost"
                           size="small"
                           icon-only
@@ -785,9 +792,11 @@ onMounted(() => {
       </p>
     </AppDialog>
     <StockLabelDialog
-      v-if="labelItem && labelService"
-      :item="labelItem"
-      @close="labelItem = null"
+      v-if="labelsOpen && labelService"
+      :groups="sections"
+      :all-groups="labelGroups"
+      :filters-active="labelFiltersActive"
+      @close="labelsOpen = false"
     />
   </section>
 </template>
